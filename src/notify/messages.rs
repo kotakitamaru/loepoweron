@@ -1,29 +1,42 @@
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 
+use super::picture::Picture;
 use crate::config::ChangeScope;
 use crate::loe::schedule::{self, Change, Outage, Period, Reminder};
 use crate::ui::{clock, duration, range};
 
+/// `body` may use the basic markup notification servers support: `<b>`, `<i>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notification {
     pub summary: String,
     pub body: String,
+    pub picture: Option<Picture>,
 }
 
 pub fn reminder(r: Reminder, group: &str, now: NaiveDateTime) -> Notification {
     let left = duration(TimeDelta::minutes(
         (r.at() - now + TimeDelta::seconds(59)).num_minutes(),
     ));
-    let (summary, body) = match r {
-        Reminder::Off(p) => (format!("Power off in {left}"), range(p)),
+    let (summary, body, picture) = match r {
+        Reminder::Off(p) => (
+            format!("Power off in {left}"),
+            format!(
+                "<b>{}</b> · {} without power",
+                range(p),
+                duration(p.to - p.from)
+            ),
+            Picture::PowerOff,
+        ),
         Reminder::On(p) => (
             format!("Power back in {left}"),
-            format!("at {}", clock(p.to, p.from)),
+            format!("<b>at {}</b>", clock(p.to, p.from)),
+            Picture::PowerOn,
         ),
     };
     Notification {
         summary,
-        body: format!("Group {group} · {body}"),
+        body: format!("{body}\nGroup {group}"),
+        picture: Some(picture),
     }
 }
 
@@ -34,6 +47,9 @@ pub fn changes(
     group: Option<&str>,
     today: NaiveDate,
 ) -> Vec<Notification> {
+    if scope == ChangeScope::Off {
+        return Vec::new();
+    }
     let mut dates: Vec<_> = changes.iter().map(|c| c.date).collect();
     dates.dedup();
     dates
@@ -41,42 +57,67 @@ pub fn changes(
         .filter_map(|date| {
             let day: Vec<_> = changes.iter().filter(|c| c.date == date).collect();
             let mine = day.iter().find(|c| Some(c.group) == group);
+            if scope == ChangeScope::MyGroup && mine.is_none() {
+                return None;
+            }
             let published = day.iter().any(|c| c.before.is_none());
             let label = day_label(date, today);
+
+            let mut lines = Vec::new();
+            if let Some(c) = mine {
+                match c.before {
+                    None => lines.push(format!(
+                        "{}\nGroup {}{}",
+                        bold_times(c.after),
+                        c.group,
+                        total(c.after)
+                    )),
+                    Some(before) => {
+                        lines.push(format!("<i>was {}</i>", schedule::describe(before)));
+                        lines.push(format!(
+                            "now {}{}",
+                            bold_times(c.after),
+                            delta(before, c.after)
+                        ));
+                        lines.push(format!("Group {}", c.group));
+                    }
+                }
+            }
+            if scope == ChangeScope::All && !published {
+                let groups: Vec<_> = day.iter().map(|c| c.group).collect();
+                lines.push(format!("Changed: groups {}", groups.join(", ")));
+            }
 
             let summary = if published {
                 format!("{label}'s schedule is out")
             } else {
-                "Schedule changed".to_owned()
+                format!("Schedule changed · {}", label.to_lowercase())
             };
-            let mine = mine.map(|c| match c.before {
-                None => format!("Group {}: {}", c.group, schedule::describe(c.after)),
-                Some(before) => format!(
-                    "Group {}: {} → {}{}",
-                    c.group,
-                    schedule::describe(before),
-                    schedule::describe(c.after),
-                    delta(before, c.after)
-                ),
-            });
-            let body = match scope {
-                ChangeScope::Off => return None,
-                ChangeScope::MyGroup => mine?,
-                ChangeScope::All if published => mine.unwrap_or_default(),
-                ChangeScope::All => {
-                    let groups: Vec<_> = day.iter().map(|c| c.group).collect();
-                    let all = format!("{label}: groups {}", groups.join(", "));
-                    mine.map_or(all.clone(), |m| format!("{all}\n{m}"))
-                }
-            };
-            let body = if scope == ChangeScope::MyGroup && !published {
-                format!("{label}. {body}")
-            } else {
-                body
-            };
-            Some(Notification { summary, body })
+            Some(Notification {
+                summary,
+                body: lines.join("\n"),
+                picture: mine.map(|c| Picture::Day(c.after.to_vec())),
+            })
         })
         .collect()
+}
+
+fn bold_times(outages: &[Outage]) -> String {
+    if outages.is_empty() {
+        return "<b>power on all day</b>".to_owned();
+    }
+    outages
+        .iter()
+        .map(|o| format!("<b>{o}</b>"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn total(outages: &[Outage]) -> String {
+    match schedule::total_minutes(outages) {
+        0 => String::new(),
+        m => format!(" · {} without power", duration(TimeDelta::minutes(m))),
+    }
 }
 
 /// One of each kind of notification, with made-up times around `now`.
@@ -135,11 +176,11 @@ fn delta(before: &[schedule::Outage], after: &[schedule::Outage]) -> String {
     let diff = schedule::total_minutes(after) - schedule::total_minutes(before);
     match diff.signum() {
         1 => format!(
-            " ({} more without power)",
+            " · {} more without power",
             duration(TimeDelta::minutes(diff))
         ),
         -1 => format!(
-            " ({} less without power)",
+            " · {} less without power",
             duration(TimeDelta::minutes(-diff))
         ),
         _ => String::new(),

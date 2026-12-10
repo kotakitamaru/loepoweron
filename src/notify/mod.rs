@@ -1,4 +1,5 @@
 mod messages;
+mod picture;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -29,7 +30,14 @@ impl Notifier {
 
     pub fn send(&self, n: &Notification) -> zbus::Result<()> {
         let actions = ["default", "Open"];
-        let hints: HashMap<&str, Value> = HashMap::new();
+        let mut hints: HashMap<&str, Value> = HashMap::new();
+        if let Some(image) = n.picture.as_ref().and_then(picture::render) {
+            let size = i32::try_from(image.size).unwrap_or_default();
+            hints.insert(
+                "image-data",
+                Value::new((size, size, size * 4, true, 8, 4, image.rgba)),
+            );
+        }
         let reply = self.conn.call_method(
             Some(SERVICE),
             PATH,

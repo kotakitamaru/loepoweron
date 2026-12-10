@@ -51,12 +51,15 @@ src/notify/
   so it is reminded again. A tray restart inside the window may repeat one reminder — fine.
 - The first fetch after start is the baseline; changes while the app was closed are not reported.
 
-Examples:
-- "Power off in 15 min" — "Group 1.2 · 17:00–20:00"
-- "Power back in 15 min" — "Group 1.2 · at 20:00"
-- "Schedule changed" — "Today, group 1.2: 17:00–20:00 → 16:00–20:00 (+1 h without power)"
-- "Tomorrow's schedule is out" — "Group 1.2: 08:00–10:00, 17:00–20:00"
-- scope "all": "Schedule changed" — "Today: groups 2.1, 4.2, 6.2"
+Look (design N3, chosen on the canvas):
+- Title: "Power off in 15 min" / "Power back in 15 min" / "Schedule changed · today" /
+  "Tomorrow's schedule is out".
+- Body uses `<b>`/`<i>` markup and line breaks, e.g.
+  "<i>was 17:00–20:00</i> / now <b>16:00–20:00</b> · 1 h more without power / Group 1.2".
+- A 48 px picture (rendered at 96 px) sent as the `image-data` hint, drawn with tiny-skia
+  (already in the tree via iced) in `notify/picture.rs`: grey bulb (off), lit amber bulb
+  (back), calendar with eight 3-hour ticks (schedule). Plasma reports body-markup and
+  body-images; mako/dunst support markup and image-data too.
 
 ## Settings UI
 

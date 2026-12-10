@@ -1,5 +1,6 @@
 use super::*;
 use crate::loe::schedule::{Period, Schedule, parse};
+use crate::notify::picture::Picture;
 
 fn day(date: &str, lines: &[&str]) -> Schedule {
     let groups = lines.join("</p><p>Група ");
@@ -26,10 +27,15 @@ fn reminder_text() {
     };
     let off = reminder(Reminder::Off(p), "1.2", at("10.12.2026 16:45"));
     assert_eq!(off.summary, "Power off in 15 min");
-    assert_eq!(off.body, "Group 1.2 · 17:00 – 24:00");
+    assert_eq!(
+        off.body,
+        "<b>17:00 – 24:00</b> · 7 h without power\nGroup 1.2"
+    );
+    assert_eq!(off.picture, Some(Picture::PowerOff));
     let on = reminder(Reminder::On(p), "1.2", at("10.12.2026 23:50"));
     assert_eq!(on.summary, "Power back in 10 min");
-    assert_eq!(on.body, "Group 1.2 · at 24:00");
+    assert_eq!(on.body, "<b>at 24:00</b>\nGroup 1.2");
+    assert_eq!(on.picture, Some(Picture::PowerOn));
 }
 
 #[test]
@@ -49,17 +55,24 @@ fn my_group_change() {
         ],
     )];
     let c = schedule::changes(&old, &new);
+    let mine = "<i>was 17:00–20:00</i>\n\
+                now <b>16:00–20:00</b> · 1 h more without power\n\
+                Group 1.2";
     assert_eq!(
         changes(&c, ChangeScope::MyGroup, Some("1.2"), today()),
         [Notification {
-            summary: "Schedule changed".to_owned(),
-            body: "Today. Group 1.2: 17:00–20:00 → 16:00–20:00 (1 h more without power)".to_owned(),
+            summary: "Schedule changed · today".to_owned(),
+            body: mine.to_owned(),
+            picture: Some(Picture::Day(new[0].groups["1.2"].clone())),
         }]
     );
     assert_eq!(
         changes(&c, ChangeScope::All, Some("1.2"), today())[0].body,
-        "Today: groups 1.2, 2.1\nGroup 1.2: 17:00–20:00 → 16:00–20:00 (1 h more without power)"
+        format!("{mine}\nChanged: groups 1.2, 2.1")
     );
+    let others = changes(&c, ChangeScope::All, Some("3.1"), today());
+    assert_eq!(others[0].body, "Changed: groups 1.2, 2.1");
+    assert_eq!(others[0].picture, None);
     assert_eq!(changes(&c, ChangeScope::MyGroup, Some("3.1"), today()), []);
     assert_eq!(changes(&c, ChangeScope::Off, Some("1.2"), today()), []);
 }
@@ -72,7 +85,8 @@ fn tomorrow_published() {
         changes(&c, ChangeScope::MyGroup, Some("1.2"), today()),
         [Notification {
             summary: "Tomorrow's schedule is out".to_owned(),
-            body: "Group 1.2: power on all day".to_owned(),
+            body: "<b>power on all day</b>\nGroup 1.2".to_owned(),
+            picture: Some(Picture::Day(Vec::new())),
         }]
     );
 }

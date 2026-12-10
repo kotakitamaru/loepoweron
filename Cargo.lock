@@ -2273,6 +2273,7 @@ dependencies = [
  "regex",
  "reqwest",
  "serde",
+ "tiny-skia",
  "toml",
  "zbus",
 ]

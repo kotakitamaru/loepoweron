@@ -26,7 +26,7 @@ src/
   loe/          the LOE data source: api.rs (HTTP), schedule.rs (types + parser)
   ui/           desktop UI: tray.rs (ksni), popup.rs (iced layer-shell),
                 settings.rs, groups.rs, timeline.rs (canvas)
-  notify/       desktop notifications: mod.rs (D-Bus), messages.rs (texts)
+  notify/       desktop notifications: mod.rs (D-Bus), messages.rs (texts), picture.rs (image)
 ```
 
 New feature → new folder.
