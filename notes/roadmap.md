@@ -29,3 +29,24 @@
   The `wayland` feature is required.
 - Don't use iced `opaque()` in the popup: it reports `Interaction::Idle`, which
   `iced_layershell` maps to the Wait (busy) cursor. Block clicks with `mouse_area().on_press()`.
+
+## Popup design
+
+Chosen from mockups at https://claude.ai/artifact/FBRKCpfaYrQKj89iBH9gCZ (rows G1, I1, P5):
+- Palette "D": amber `#f4b740` = power, slate `#3a3f4b` = outage, card `#1c1f25`.
+- Header: bulb icon + "Lights on/off" + detail ("dark 17:00 – 20:00, in 4 h 50 min");
+  group picker at top right as plain text: white "Group" label over muted "1.2 ⌄"; clicking it
+  opens a grid of group buttons inside the card (one column per queue, .1/.2 stacked).
+  iced `pick_list` was dropped: one padding value for both field and menu items.
+- Timeline "G1": 24 hourly pill ticks, past hours dimmed, half-hours split inside a tick,
+  "12:10 ▾" pointer over the current hour (ringed), a bracket under each outage with its
+  start/end times. Both times of an outage share one row; when outages' labels would overlap
+  (e.g. 13:00–13:30 and 15:00–17:00), the past one moves down a row (upcoming ones are placed
+  first). Scale labels 00/06/12/18/24 are hidden where they collide. The timeline
+  has a fixed width (`timeline::WIDTH`) so its height can account for those rows.
+  Hovering a tick rings it and shows just its hour ("14:00") in the
+  pointer row (tomorrow's timeline has that row too).
+- Don't use `Frame::with_clip` in canvas: on wgpu the clip region is in window coordinates,
+  so it clips everything away. Split ticks are drawn as exact pill slices instead.
+- Font: system sans (Inter not bundled, to stay simple).
+- Tray icon: amber dot = on, amber ring = off, grey = unknown.

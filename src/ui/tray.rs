@@ -8,14 +8,14 @@ use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
 use ksni::{Icon, MenuItem, ToolTip};
 
-use super::{GREEN, RED};
+use super::{AMBER, FAINT, describe};
 use crate::config::Config;
 use crate::loe::api::Api;
-use crate::loe::schedule::{self, Schedule};
+use crate::loe::schedule::{self, Schedule, Status};
 
 const TICK: Duration = Duration::from_secs(60);
 const ICON_SIZE: i32 = 32;
-const GRAY: [u8; 3] = [0x90, 0x90, 0x90];
+const RING_WIDTH: i32 = 5;
 
 struct Tray {
     group: Option<String>,
@@ -24,9 +24,9 @@ struct Tray {
 }
 
 impl Tray {
-    fn today(&self) -> Option<&Schedule> {
-        let today = Local::now().date_naive();
-        self.schedules.iter().find(|s| s.date == today)
+    fn status(&self) -> Option<Status> {
+        let group = self.group.as_deref()?;
+        schedule::status(&self.schedules, group, Local::now().naive_local())
     }
 
     fn toggle_popup(&mut self, click: Option<(i32, i32)>) {
@@ -61,26 +61,23 @@ impl ksni::Tray for Tray {
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
-        let now = Local::now().time();
-        let color = match (&self.group, self.today()) {
-            (Some(g), Some(s)) if s.is_off(g, now) => RED,
-            (Some(_), Some(_)) => GREEN,
-            _ => GRAY,
-        };
-        vec![circle(color)]
+        vec![match self.status() {
+            Some(Status::On { .. }) => circle(AMBER, false),
+            Some(Status::Off { .. }) => circle(AMBER, true),
+            None => circle(FAINT, false),
+        }]
     }
 
     fn tool_tip(&self) -> ToolTip {
-        let description = match (&self.group, self.today()) {
-            (None, _) => "No group selected".to_owned(),
-            (Some(_), None) => "No schedule for today".to_owned(),
-            (Some(g), Some(s)) => s.groups.get(g).map_or_else(
-                || format!("Group {g} not in schedule"),
-                |o| format!("Group {g}: {}", schedule::describe(o)),
-            ),
+        let (title, description) = match &self.group {
+            None => ("Power outages".to_owned(), "No group selected".to_owned()),
+            Some(g) => {
+                let (headline, detail) = describe(self.status(), Local::now().naive_local());
+                (format!("{headline} · group {g}"), detail)
+            }
         };
         ToolTip {
-            title: "Power outages".into(),
+            title,
             description,
             ..Default::default()
         }
@@ -109,17 +106,15 @@ impl ksni::Tray for Tray {
     }
 }
 
-fn circle([r, g, b]: [u8; 3]) -> Icon {
+fn circle([r, g, b]: [u8; 3], hollow: bool) -> Icon {
     let radius = ICON_SIZE / 2;
+    let inner = radius - RING_WIDTH;
     let data = (0..ICON_SIZE * ICON_SIZE)
         .flat_map(|i| {
             let (dx, dy) = (i % ICON_SIZE - radius, i / ICON_SIZE - radius);
-            let alpha = if dx * dx + dy * dy < radius * radius {
-                0xff
-            } else {
-                0
-            };
-            [alpha, r, g, b]
+            let d = dx * dx + dy * dy;
+            let inside = d < radius * radius && !(hollow && d < inner * inner);
+            [if inside { 0xff } else { 0 }, r, g, b]
         })
         .collect();
     Icon {

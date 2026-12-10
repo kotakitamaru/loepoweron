@@ -3,7 +3,7 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
-use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, TimeDelta, Timelike};
 use regex::Regex;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -18,13 +18,9 @@ impl Time {
         Ok(Self(h * 60 + m))
     }
 
-    pub fn from_hours(h: u32) -> Self {
-        Self(h * 60)
-    }
-
     #[allow(clippy::cast_precision_loss)]
-    pub fn day_fraction(self) -> f32 {
-        self.0 as f32 / (24.0 * 60.0)
+    pub fn hours(self) -> f32 {
+        self.0 as f32 / 60.0
     }
 }
 
@@ -71,13 +67,54 @@ static GROUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Група (\d\.\
 static INTERVAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"з (\d{2}):(\d{2}) до (\d{2}):(\d{2})").unwrap());
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Period {
+    pub from: NaiveDateTime,
+    pub to: NaiveDateTime,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Status {
+    On { next_outage: Option<Period> },
+    Off { until: NaiveDateTime },
+}
+
 impl Schedule {
-    pub fn is_off(&self, group: &str, at: NaiveTime) -> bool {
-        let t = Time::from(at);
+    fn periods(&self, group: &str) -> impl Iterator<Item = Period> + '_ {
+        let midnight = self.date.and_time(NaiveTime::MIN);
+        let at = move |t: Time| midnight + TimeDelta::minutes(i64::from(t.0));
         self.groups
             .get(group)
-            .is_some_and(|o| o.iter().any(|o| o.from <= t && t < o.to))
+            .into_iter()
+            .flatten()
+            .map(move |o| Period {
+                from: at(o.from),
+                to: at(o.to),
+            })
     }
+}
+
+/// `None` when there is no schedule for `now`'s date.
+pub fn status(schedules: &[Schedule], group: &str, now: NaiveDateTime) -> Option<Status> {
+    if !schedules.iter().any(|s| s.date == now.date()) {
+        return None;
+    }
+    let mut periods: Vec<_> = schedules.iter().flat_map(|s| s.periods(group)).collect();
+    periods.sort_by_key(|p| p.from);
+
+    if let Some(i) = periods.iter().position(|p| p.from <= now && now < p.to) {
+        let mut until = periods[i].to;
+        for p in &periods[i + 1..] {
+            if p.from > until {
+                break;
+            }
+            until = until.max(p.to);
+        }
+        return Some(Status::Off { until });
+    }
+    Some(Status::On {
+        next_outage: periods.into_iter().find(|p| p.from > now),
+    })
 }
 
 pub fn describe(outages: &[Outage]) -> String {
@@ -181,20 +218,74 @@ mod tests {
         assert!(parse(&html).is_err());
     }
 
+    fn day(date: &str, line: &str) -> Schedule {
+        let html = format!(
+            "<p>Графік погодинних відключень на {date}</p>\
+             <p>Інформація станом на 00:00 {date}</p><p>Група 1.1. {line}</p>"
+        );
+        parse(&html).unwrap().unwrap()
+    }
+
+    fn at(s: &str) -> NaiveDateTime {
+        NaiveDateTime::parse_from_str(s, "%d.%m.%Y %H:%M").unwrap()
+    }
+
     #[test]
-    fn detects_outage() {
-        let s = parse(HTML).unwrap().unwrap();
-        let at = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
-        assert!(s.is_off("1.1", at(10, 0)));
-        assert!(s.is_off("1.2", at(23, 59)));
-        assert!(!s.is_off("1.1", at(13, 0)));
-        assert!(!s.is_off("2.1", at(12, 0)));
-        assert!(!s.is_off("9.9", at(12, 0)));
+    fn status_on_with_next_outage_today() {
+        let s = [day(
+            "10.12.2026",
+            "Електроенергії немає з 08:00 до 10:00, з 17:00 до 20:00.",
+        )];
+        assert_eq!(
+            status(&s, "1.1", at("10.12.2026 12:10")),
+            Some(Status::On {
+                next_outage: Some(Period {
+                    from: at("10.12.2026 17:00"),
+                    to: at("10.12.2026 20:00"),
+                })
+            })
+        );
+    }
+
+    #[test]
+    fn status_off_continues_past_midnight() {
+        let s = [
+            day("10.12.2026", "Електроенергії немає з 22:00 до 24:00."),
+            day("11.12.2026", "Електроенергії немає з 00:00 до 02:00."),
+        ];
+        assert_eq!(
+            status(&s, "1.1", at("10.12.2026 23:00")),
+            Some(Status::Off {
+                until: at("11.12.2026 02:00")
+            })
+        );
+    }
+
+    #[test]
+    fn status_next_outage_tomorrow() {
+        let s = [
+            day("10.12.2026", "Електроенергія є."),
+            day("11.12.2026", "Електроенергії немає з 06:00 до 09:00."),
+        ];
+        let Some(Status::On {
+            next_outage: Some(p),
+        }) = status(&s, "1.1", at("10.12.2026 12:00"))
+        else {
+            panic!("expected power on with a next outage");
+        };
+        assert_eq!(p.from, at("11.12.2026 06:00"));
+    }
+
+    #[test]
+    fn status_unknown_without_todays_schedule() {
+        let s = [day("11.12.2026", "Електроенергія є.")];
+        assert_eq!(status(&s, "1.1", at("10.12.2026 12:00")), None);
     }
 
     #[test]
     fn formats_time() {
         assert_eq!(Time(1440).to_string(), "24:00");
+        assert!((Time(90).hours() - 1.5).abs() < f32::EPSILON);
         assert_eq!(Time(65).to_string(), "01:05");
     }
 }

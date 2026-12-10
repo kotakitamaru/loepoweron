@@ -1,21 +1,24 @@
 use anyhow::Result;
-use chrono::Local;
-use iced::widget::{canvas, column, container, mouse_area, pick_list, responsive, row, text};
+use chrono::{Local, NaiveDate, NaiveDateTime, TimeDelta};
+use iced::font::Weight;
+use iced::widget::{canvas, column, container, mouse_area, responsive, row, text};
 use iced::{
-    Border, Color, Element, Event, Length, Padding, Point, Shadow, Size, Subscription, Task, Theme,
+    Border, Color, Element, Event, Font, Length, Padding, Point, Shadow, Size, Subscription, Task,
     Vector, alignment, event, keyboard,
 };
 use iced_layershell::reexport::{Anchor, KeyboardInteractivity};
 use iced_layershell::settings::{LayerShellSettings, Settings};
 use iced_layershell::to_layer_message;
 
+use super::bulb::{self, Bulb};
+use super::groups;
 use super::timeline::{self, Timeline};
-use super::{GREEN, RED, color};
+use super::{BORDER, CARD, FAINT, MUTED, TEXT, color, describe};
 use crate::config::Config;
 use crate::loe::api::Api;
-use crate::loe::schedule::{self, Schedule};
+use crate::loe::schedule::{self, Schedule, Status};
 
-const CARD_WIDTH: f32 = 320.0;
+const CARD_WIDTH: f32 = 340.0;
 const EDGE_MARGIN: f32 = 8.0;
 
 enum State {
@@ -28,12 +31,14 @@ struct Popup {
     click: Option<Point>,
     config: Config,
     state: State,
+    picking: bool,
 }
 
 #[to_layer_message]
 #[derive(Debug, Clone)]
 enum Message {
     Loaded(Result<Vec<Schedule>, String>),
+    TogglePicker,
     GroupSelected(String),
     CardPressed,
     Close,
@@ -43,7 +48,9 @@ fn update(popup: &mut Popup, message: Message) -> Task<Message> {
     match message {
         Message::Loaded(Ok(s)) => popup.state = State::Loaded(s),
         Message::Loaded(Err(e)) => popup.state = State::Failed(e),
+        Message::TogglePicker => popup.picking = !popup.picking,
         Message::GroupSelected(g) => {
+            popup.picking = false;
             popup.config.group = Some(g);
             if let Err(e) = popup.config.save() {
                 popup.state = State::Failed(format!("Cannot save group: {e:#}"));
@@ -85,89 +92,135 @@ fn position(card: Element<'_, Message>, click: Option<Point>, area: Size) -> Ele
 }
 
 fn card(popup: &Popup) -> Element<'_, Message> {
+    let now = Local::now().naive_local();
     let content: Element<_> = match &popup.state {
-        State::Loading => text("Loading…").into(),
-        State::Failed(e) => text(e.as_str()).color(color(RED)).into(),
-        State::Loaded(schedules) => schedules_view(popup.config.group.as_deref(), schedules),
+        State::Loading => text("Loading…").color(color(MUTED)).into(),
+        State::Failed(e) => text(e.as_str()).color(color(MUTED)).into(),
+        State::Loaded(schedules) => {
+            let group = popup.config.group.as_deref();
+            let open = popup.picking || group.is_none();
+            let mut col = column![header(schedules, group, open, now)].spacing(20);
+            if open {
+                let all = schedules.first().into_iter().flat_map(|s| s.groups.keys());
+                col = col.push(groups::grid(all, group, Message::GroupSelected));
+            }
+            if let Some(group) = group {
+                let today = now.date();
+                col = col
+                    .push(day("Today", today, schedules, group, Some(now)))
+                    .push(day(
+                        "Tomorrow",
+                        today + TimeDelta::days(1),
+                        schedules,
+                        group,
+                        None,
+                    ));
+            }
+            col.into()
+        }
     };
     container(content)
-        .padding(14)
+        .padding(Padding::new(20.0).top(18.0))
         .width(CARD_WIDTH)
-        .style(|theme: &Theme| {
-            let palette = theme.extended_palette();
-            container::Style {
-                background: Some(palette.background.base.color.into()),
-                border: Border {
-                    color: palette.background.strong.color,
-                    width: 1.0,
-                    radius: 10.0.into(),
-                },
-                shadow: Shadow {
-                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.4),
-                    offset: Vector::new(0.0, 2.0),
-                    blur_radius: 12.0,
-                },
-                text_color: Some(palette.background.base.text),
-                ..Default::default()
-            }
+        .style(|_| container::Style {
+            background: Some(color(CARD).into()),
+            border: Border {
+                color: color(BORDER),
+                width: 1.0,
+                radius: 12.0.into(),
+            },
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.5),
+                offset: Vector::new(0.0, 8.0),
+                blur_radius: 24.0,
+            },
+            text_color: Some(color(TEXT)),
+            ..Default::default()
         })
         .into()
 }
 
-fn schedules_view<'a>(group: Option<&str>, schedules: &'a [Schedule]) -> Element<'a, Message> {
-    let groups: Vec<String> = schedules
-        .first()
-        .map_or_else(Vec::new, |s| s.groups.keys().cloned().collect());
-    let picker = row![
-        text("Group"),
-        pick_list(groups, group.map(str::to_owned), Message::GroupSelected),
+fn header<'a>(
+    schedules: &'a [Schedule],
+    group: Option<&'a str>,
+    picking: bool,
+    now: NaiveDateTime,
+) -> Element<'a, Message> {
+    let status = group.and_then(|g| schedule::status(schedules, g, now));
+    let (title, detail) = match group {
+        Some(_) => describe(status, now),
+        None => ("Select your group", String::new()),
+    };
+    let lit = !matches!(status, Some(Status::Off { .. }));
+
+    let left = row![
+        canvas(Bulb { lit }).width(bulb::SIZE).height(bulb::SIZE),
+        column![
+            text(title).size(15).font(semibold()),
+            text(detail).size(12).color(color(MUTED)),
+        ],
     ]
     .spacing(10)
     .align_y(alignment::Vertical::Center);
 
-    let Some(group) = group else {
-        return column![picker, text("Select your group")]
-            .spacing(10)
-            .into();
-    };
-
-    let now = Local::now().naive_local();
-    let mut col = column![picker].spacing(10);
-    if let Some(today) = schedules.iter().find(|s| s.date == now.date()) {
-        let (label, c) = if today.is_off(group, now.time()) {
-            ("● Power off now", RED)
-        } else {
-            ("● Power on now", GREEN)
-        };
-        col = col.push(text(label).color(color(c)));
-    }
-    for s in schedules {
-        let header = row![
-            text(s.date.format("%d.%m.%Y").to_string()),
-            text(format!("updated {}", s.updated_at.format("%H:%M %d.%m")))
-                .size(12)
-                .style(text::secondary),
-        ]
-        .spacing(8)
-        .align_y(alignment::Vertical::Bottom);
-
-        let body: Element<_> = match s.groups.get(group) {
-            None => text("no data").into(),
-            Some(outages) => column![
-                canvas(Timeline {
-                    outages: outages.clone(),
-                    now: (s.date == now.date()).then(|| now.time().into()),
-                })
-                .width(Length::Fill)
-                .height(timeline::HEIGHT),
-                text(schedule::describe(outages)).size(13),
+    row![
+        left,
+        container(
+            column![
+                text("Group").size(13).font(semibold()),
+                groups::toggle(group, picking, Message::TogglePicker),
             ]
-            .spacing(4)
-            .into(),
-        };
-        col = col.push(column![header, body].spacing(6));
+            .align_x(alignment::Horizontal::Right)
+        )
+        .width(Length::Fill)
+        .align_right(Length::Fill)
+    ]
+    .align_y(alignment::Vertical::Center)
+    .into()
+}
+
+fn day<'a>(
+    label: &'a str,
+    date: NaiveDate,
+    schedules: &'a [Schedule],
+    group: &str,
+    now: Option<NaiveDateTime>,
+) -> Element<'a, Message> {
+    let schedule = schedules.iter().find(|s| s.date == date);
+    let note = schedule.map_or_else(
+        || "not published yet".to_owned(),
+        |s| format!("updated {}", s.updated_at.format("%H:%M")),
+    );
+    let timeline = Timeline {
+        outages: schedule.map(|s| s.groups.get(group).cloned().unwrap_or_default()),
+        now: now.filter(|_| schedule.is_some()).map(|n| n.time().into()),
+    };
+    let height = timeline.height();
+    column![
+        row![
+            text(label).size(12).font(Font {
+                weight: Weight::Medium,
+                ..Font::DEFAULT
+            }),
+            container(text(note).size(12).color(color(if schedule.is_some() {
+                MUTED
+            } else {
+                FAINT
+            })))
+            .width(Length::Fill)
+            .align_right(Length::Fill),
+        ],
+        canvas(timeline).width(timeline::WIDTH).height(height),
+    ]
+    .spacing(8)
+    .into()
+}
+
+fn semibold() -> Font {
+    Font {
+        weight: Weight::Semibold,
+        ..Font::DEFAULT
     }
-    col.into()
 }
 
 fn subscription(_: &Popup) -> Subscription<Message> {
@@ -188,6 +241,7 @@ pub fn run(click: Option<Point>) -> Result<()> {
                 click,
                 config: config.clone(),
                 state: State::Loading,
+                picking: false,
             };
             let fetch = Task::perform(
                 async {
