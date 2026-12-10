@@ -1,5 +1,6 @@
 mod bulb;
 mod groups;
+mod picker;
 pub mod popup;
 mod settings;
 mod timeline;
@@ -9,6 +10,7 @@ use chrono::{NaiveDateTime, NaiveTime};
 use iced::font::Weight;
 use iced::{Color, Font};
 
+use crate::config::Config;
 use crate::i18n::{Texts, fill};
 use crate::loe::schedule::{Period, Status};
 
@@ -22,6 +24,21 @@ pub const FAINT: [u8; 3] = [0x8a, 0x86, 0x7d];
 
 fn color([r, g, b]: [u8; 3]) -> Color {
     Color::from_rgb8(r, g, b)
+}
+
+/// The user's accent colour, amber by default.
+pub fn accent(config: &Config) -> [u8; 3] {
+    config
+        .accent
+        .as_deref()
+        .and_then(picker::parse_hex)
+        .unwrap_or(AMBER)
+}
+
+/// Text colour that stays readable on top of `accent`.
+fn on_accent([r, g, b]: [u8; 3]) -> [u8; 3] {
+    let luminance = 0.2126 * f32::from(r) + 0.7152 * f32::from(g) + 0.0722 * f32::from(b);
+    if luminance > 140.0 { CARD } else { TEXT }
 }
 
 fn semibold() -> Font {

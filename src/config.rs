@@ -15,6 +15,8 @@ use crate::i18n::Lang;
 pub struct Config {
     pub group: Option<String>,
     pub language: Lang,
+    /// Hex colour like "#f4b740"; `None` for the default.
+    pub accent: Option<String>,
     pub remind_before_off: bool,
     pub remind_before_on: bool,
     pub remind_minutes: u32,
@@ -36,6 +38,7 @@ impl Default for Config {
         Self {
             group: None,
             language: Lang::default(),
+            accent: None,
             remind_before_off: true,
             remind_before_on: true,
             remind_minutes: 15,

@@ -5,13 +5,13 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use chrono::Local;
+use chrono::{Local, NaiveDateTime};
 use directories::ProjectDirs;
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
 use ksni::{Icon, MenuItem, ToolTip};
 
-use super::{AMBER, FAINT, describe};
+use super::{FAINT, accent, describe};
 use crate::config::Config;
 use crate::i18n::{Lang, fill};
 use crate::loe::api::Api;
@@ -25,6 +25,7 @@ const RING_WIDTH: i32 = 5;
 struct Tray {
     group: Option<String>,
     lang: Lang,
+    accent: [u8; 3],
     schedules: Vec<Schedule>,
     popup: Option<Child>,
 }
@@ -88,8 +89,8 @@ impl ksni::Tray for Tray {
 
     fn icon_pixmap(&self) -> Vec<Icon> {
         vec![match self.status() {
-            Some(Status::On { .. }) => circle(AMBER, false),
-            Some(Status::Off { .. }) => circle(AMBER, true),
+            Some(Status::On { .. }) => circle(self.accent, false),
+            Some(Status::Off { .. }) => circle(self.accent, true),
             None => circle(FAINT, false),
         }]
     }
@@ -159,6 +160,29 @@ fn circle([r, g, b]: [u8; 3], hollow: bool) -> Icon {
     }
 }
 
+/// Reminders that are due now and weren't sent yet; forgets those already past.
+fn due_reminders(
+    config: &Config,
+    schedules: &[Schedule],
+    now: NaiveDateTime,
+    reminded: &mut HashSet<Reminder>,
+) -> Vec<Notification> {
+    let Some(group) = &config.group else {
+        return Vec::new();
+    };
+    let due = schedule::reminders(schedules, group, now, config.remind_lead())
+        .into_iter()
+        .filter(|r| match r {
+            Reminder::Off(_) => config.remind_before_off,
+            Reminder::On(_) => config.remind_before_on,
+        })
+        .filter(|r| reminded.insert(*r))
+        .map(|r| notify::reminder(r, group, now, config.language.texts()))
+        .collect();
+    reminded.retain(|r| r.at() > now);
+    due
+}
+
 /// Holds a lock for as long as the tray runs; `None` when another tray already holds it.
 fn single_instance() -> Result<Option<File>> {
     let dirs = ProjectDirs::from("", "", env!("CARGO_PKG_NAME"))
@@ -183,6 +207,7 @@ pub fn run() -> Result<()> {
     let handle = Tray {
         group: config.group.clone(),
         lang: config.language,
+        accent: accent(&config),
         schedules: Vec::new(),
         popup: None,
     }
@@ -200,9 +225,9 @@ pub fn run() -> Result<()> {
             })
             .inspect_err(|e| eprintln!("notification clicks unavailable: {e}"));
     }
-    let send = |n: Notification| {
+    let send = |n: Notification, accent: [u8; 3]| {
         if let Some(notifier) = &notifier
-            && let Err(e) = notifier.send(&n)
+            && let Err(e) = notifier.send(&n, accent)
         {
             eprintln!("cannot notify: {e}");
         }
@@ -242,7 +267,7 @@ pub fn run() -> Result<()> {
                         for n in
                             notify::changes(&changes, config.notify_changes, group, now.date(), t)
                         {
-                            send(n);
+                            send(n, accent(&config));
                         }
                     }
                     schedules = Some(new);
@@ -253,23 +278,18 @@ pub fn run() -> Result<()> {
         }
 
         if dirty {
-            if let (Some(s), Some(group)) = (&schedules, &config.group) {
-                for r in schedule::reminders(s, group, now, config.remind_lead()) {
-                    let wanted = match r {
-                        Reminder::Off(_) => config.remind_before_off,
-                        Reminder::On(_) => config.remind_before_on,
-                    };
-                    if wanted && reminded.insert(r) {
-                        send(notify::reminder(r, group, now, config.language.texts()));
-                    }
+            if let Some(s) = &schedules {
+                for n in due_reminders(&config, s, now, &mut reminded) {
+                    send(n, accent(&config));
                 }
-                reminded.retain(|r: &Reminder| r.at() > now);
             }
 
             let (group, lang, current) = (config.group.clone(), config.language, schedules.clone());
+            let color = accent(&config);
             handle.update(|tray| {
                 tray.group = group;
                 tray.lang = lang;
+                tray.accent = color;
                 if let Some(s) = current {
                     tray.schedules = s;
                 }

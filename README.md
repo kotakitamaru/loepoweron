@@ -42,8 +42,8 @@ supported systems.
   published schedule changes or tomorrow's appears — for your group, all groups, or never.
   Clicking one opens the popup. They go through the standard desktop notification service
   (D-Bus).
-- **Settings** are saved in `~/.config/loepoweron/config.toml`; the tray picks up changes
-  within a second.
+- **Settings** (language, accent colour, group, notifications, refresh interval) are saved in
+  `~/.config/loepoweron/config.toml`; the tray picks up changes within a second.
 
 ## Limitations
 

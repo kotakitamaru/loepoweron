@@ -57,6 +57,8 @@ pub struct Texts {
 
     pub settings: &'static str,
     pub language: &'static str,
+    pub accent_color: &'static str,
+    pub default_color: &'static str,
     pub before_off: &'static str,
     pub before_on: &'static str,
     pub remind: (&'static str, &'static str),

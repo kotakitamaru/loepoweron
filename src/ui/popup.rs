@@ -147,24 +147,25 @@ fn schedule_view<'a>(
     now: NaiveDateTime,
 ) -> Element<'a, Message> {
     let t = popup.config.language.texts();
+    let accent = super::accent(&popup.config);
     match state {
         State::Loading => text(t.loading).color(color(MUTED)).into(),
         State::Failed(e) => text(e.as_str()).color(color(MUTED)).into(),
         State::Loaded(schedules) => {
             let group = popup.config.group.as_deref();
             let open = popup.picking || group.is_none();
-            let mut col = column![header(t, schedules, group, open, now)].spacing(20);
+            let mut col = column![header(t, schedules, group, open, now, accent)].spacing(20);
             if open {
                 let all = schedules
                     .first()
                     .into_iter()
                     .flat_map(|s| s.groups.keys().map(String::as_str));
-                col = col.push(groups::grid(all, group, Message::GroupSelected));
+                col = col.push(groups::grid(all, group, Message::GroupSelected, accent));
             }
             if let Some(group) = group {
                 let today = now.date();
                 col = col
-                    .push(day(t, t.today, today, schedules, group, Some(now)))
+                    .push(day(t, t.today, today, schedules, group, Some(now), accent))
                     .push(day(
                         t,
                         t.tomorrow,
@@ -172,6 +173,7 @@ fn schedule_view<'a>(
                         schedules,
                         group,
                         None,
+                        accent,
                     ));
             }
             col.into()
@@ -185,6 +187,7 @@ fn header<'a>(
     group: Option<&'a str>,
     picking: bool,
     now: NaiveDateTime,
+    accent: [u8; 3],
 ) -> Element<'a, Message> {
     let status = group.and_then(|g| schedule::status(schedules, g, now));
     let (title, detail) = match group {
@@ -194,7 +197,9 @@ fn header<'a>(
     let lit = !matches!(status, Some(Status::Off { .. }));
 
     let left = row![
-        canvas(Bulb { lit }).width(bulb::SIZE).height(bulb::SIZE),
+        canvas(Bulb { lit, accent })
+            .width(bulb::SIZE)
+            .height(bulb::SIZE),
         column![
             text(title).size(15).font(semibold()),
             text(detail).size(12).color(color(MUTED)),
@@ -226,6 +231,7 @@ fn day<'a>(
     schedules: &'a [Schedule],
     group: &str,
     now: Option<NaiveDateTime>,
+    accent: [u8; 3],
 ) -> Element<'a, Message> {
     let schedule = schedules.iter().find(|s| s.date == date);
     let note = schedule.map_or_else(
@@ -235,6 +241,7 @@ fn day<'a>(
     let timeline = Timeline {
         outages: schedule.map(|s| s.groups.get(group).cloned().unwrap_or_default()),
         now: now.filter(|_| schedule.is_some()).map(|n| n.time().into()),
+        accent,
     };
     let height = timeline.height();
     column![

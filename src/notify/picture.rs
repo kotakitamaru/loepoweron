@@ -5,7 +5,7 @@ use tiny_skia::{
 };
 
 use crate::loe::schedule::Outage;
-use crate::ui::{AMBER, CARD, FAINT, MUTED, SLATE};
+use crate::ui::{CARD, FAINT, MUTED, SLATE};
 
 /// Rendered at twice the 48 px design size, so it stays sharp on high-DPI screens.
 const SIZE: u32 = 96;
@@ -25,7 +25,7 @@ pub struct Image {
     pub rgba: Vec<u8>,
 }
 
-pub fn render(picture: &Picture) -> Option<Image> {
+pub fn render(picture: &Picture, accent: [u8; 3]) -> Option<Image> {
     let mut pixmap = Pixmap::new(SIZE, SIZE)?;
     #[allow(clippy::cast_precision_loss)]
     let scale = Transform::from_scale(SIZE as f32 / 48.0, SIZE as f32 / 48.0);
@@ -47,13 +47,13 @@ pub fn render(picture: &Picture) -> Option<Image> {
             fill(
                 &mut pixmap,
                 &PathBuilder::from_circle(12.0, 9.0, 7.5)?,
-                AMBER,
+                accent,
                 0.18,
                 icon,
             );
-            bulb(&mut pixmap, AMBER, icon)?;
+            bulb(&mut pixmap, accent, icon)?;
         }
-        Picture::Day(outages) => calendar(&mut pixmap, outages, icon)?,
+        Picture::Day(outages) => calendar(&mut pixmap, outages, accent, icon)?,
     }
 
     let rgba = pixmap
@@ -93,7 +93,7 @@ fn bulb(pixmap: &mut Pixmap, rgb: [u8; 3], t: Transform) -> Option<()> {
     Some(())
 }
 
-fn calendar(pixmap: &mut Pixmap, outages: &[Outage], t: Transform) -> Option<()> {
+fn calendar(pixmap: &mut Pixmap, outages: &[Outage], accent: [u8; 3], t: Transform) -> Option<()> {
     stroke(
         pixmap,
         &rounded_rect(1.5, 3.5, 21.0, 17.0, 3.0)?,
@@ -112,7 +112,7 @@ fn calendar(pixmap: &mut Pixmap, outages: &[Outage], t: Transform) -> Option<()>
         #[allow(clippy::cast_precision_loss)]
         let x = 4.35 + i as f32 * 2.0;
         let tick = rounded_rect(x, 10.0, 1.3, 7.0, 0.65)?;
-        fill(pixmap, &tick, if off { SLATE } else { AMBER }, 1.0, t);
+        fill(pixmap, &tick, if off { SLATE } else { accent }, 1.0, t);
     }
     Some(())
 }

@@ -4,7 +4,7 @@ use iced::widget::canvas::{self, Frame, Geometry, LineCap, LineJoin, Path, Strok
 use iced::widget::{button, canvas as canvas_widget, column, row, text};
 use iced::{Border, Element, Length, Point, Rectangle, Renderer, Theme, alignment, mouse};
 
-use super::{AMBER, BORDER, CARD, MUTED, TEXT, color};
+use super::{BORDER, MUTED, TEXT, color, on_accent};
 
 const CELL_BG: [u8; 3] = [0x26, 0x2a, 0x32];
 
@@ -40,6 +40,7 @@ pub fn grid<'a, M: Clone + 'a>(
     groups: impl IntoIterator<Item = &'a str>,
     selected: Option<&str>,
     on_select: impl Fn(String) -> M,
+    accent: [u8; 3],
 ) -> Element<'a, M> {
     let mut columns: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for g in groups {
@@ -51,7 +52,7 @@ pub fn grid<'a, M: Clone + 'a>(
     let columns = columns.into_values().map(|gs| {
         column(
             gs.into_iter()
-                .map(|g| cell(g, selected == Some(g), on_select(g.to_owned()))),
+                .map(|g| cell(g, selected == Some(g), on_select(g.to_owned()), accent)),
         )
         .spacing(6)
         .width(Length::Fill)
@@ -61,7 +62,12 @@ pub fn grid<'a, M: Clone + 'a>(
 }
 
 /// A button in the grid style; amber when selected.
-pub fn cell<'a, M: Clone + 'a>(label: &'a str, selected: bool, on_press: M) -> Element<'a, M> {
+pub fn cell<'a, M: Clone + 'a>(
+    label: &'a str,
+    selected: bool,
+    on_press: M,
+    accent: [u8; 3],
+) -> Element<'a, M> {
     button(
         text(label)
             .size(13)
@@ -74,7 +80,7 @@ pub fn cell<'a, M: Clone + 'a>(label: &'a str, selected: bool, on_press: M) -> E
     .style(move |_, status| {
         let hovered = matches!(status, button::Status::Hovered);
         let (bg, fg) = match (selected, hovered) {
-            (true, _) => (AMBER, CARD),
+            (true, _) => (accent, on_accent(accent)),
             (false, true) => (BORDER, TEXT),
             (false, false) => (CELL_BG, TEXT),
         };

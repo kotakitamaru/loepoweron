@@ -1,12 +1,13 @@
 use iced::widget::canvas::{self, Frame, Geometry, Path, Stroke, path::Arc};
 use iced::{Point, Radians, Rectangle, Renderer, Theme, mouse};
 
-use super::{AMBER, FAINT, color};
+use super::{FAINT, color};
 
 pub const SIZE: f32 = 22.0;
 
 pub struct Bulb {
     pub lit: bool,
+    pub accent: [u8; 3],
 }
 
 impl<Message> canvas::Program<Message> for Bulb {
@@ -42,7 +43,7 @@ impl<Message> canvas::Program<Message> for Bulb {
             b.line_to(p(14.0, 21.0));
         });
         let stroke = Stroke::default()
-            .with_color(color(if self.lit { AMBER } else { FAINT }))
+            .with_color(color(if self.lit { self.accent } else { FAINT }))
             .with_width(1.8)
             .with_line_cap(canvas::LineCap::Round)
             .with_line_join(canvas::LineJoin::Round);

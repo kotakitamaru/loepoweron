@@ -33,6 +33,8 @@ pub const TEXTS: Texts = Texts {
 
     settings: "Settings",
     language: "Language",
+    accent_color: "Accent colour",
+    default_color: "Default",
     before_off: "Before power goes off",
     before_on: "Before power comes back",
     remind: ("Remind", "min before"),

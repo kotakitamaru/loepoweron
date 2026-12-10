@@ -81,3 +81,13 @@ Data, parsing, config and notification texts are portable. Linux-only parts: tra
 popup (iced_layershell, Wayland), notifications (zbus). A port would swap those three for a
 Windows tray (e.g. tray-icon crate), a normal borderless iced window near the tray, and toast
 notifications, behind `#[cfg(target_os)]`.
+
+## Accent colour
+
+- Setting `accent = "#rrggbb"` (absent = amber `#f4b740`), read through `ui::accent(&config)` and
+  passed explicitly to everything that used amber: tray icon, bulb, timeline "power on" ticks,
+  toggles, selected cells, focused inputs, notification pictures.
+- Settings → Accent colour: a swatch circle opens an in-card picker (`ui/picker.rs`, a canvas:
+  saturation/brightness square + hue bar, drawn with linear gradients). The colour applies live
+  while dragging and is saved on mouse release; "Default" clears it.
+- Text on accent-coloured buttons switches dark/light by luminance (`ui::on_accent`).

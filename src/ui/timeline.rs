@@ -3,7 +3,7 @@ use iced::font::Weight;
 use iced::widget::canvas::{self, Frame, Geometry, LineDash, Path, Stroke, Text};
 use iced::{Color, Font, Point, Rectangle, Renderer, Size, Theme, alignment, mouse};
 
-use super::{AMBER, CARD, FAINT, MUTED, SLATE, TEXT, color};
+use super::{CARD, FAINT, MUTED, SLATE, TEXT, color};
 use crate::loe::schedule::{Outage, Time};
 
 const TICK_W: f32 = 8.0;
@@ -22,6 +22,7 @@ pub const WIDTH: f32 = 300.0;
 pub struct Timeline {
     pub outages: Option<Vec<Outage>>,
     pub now: Option<Time>,
+    pub accent: [u8; 3],
 }
 
 impl Timeline {
@@ -132,6 +133,7 @@ impl<Message> canvas::Program<Message> for Timeline {
                     outages,
                     now,
                     hover.map(|(h, _)| h),
+                    self.accent,
                 );
                 brackets(&mut frame, &layout, top + TICK_H + GAP, outages, now);
             }
@@ -157,13 +159,14 @@ fn ticks(
     outages: &[Outage],
     now: Option<f32>,
     hovered: Option<f32>,
+    accent: [u8; 3],
 ) {
     let current = now.map(f32::floor);
     for h in (0..24u8).map(f32::from) {
         let (rect, path) = tick(layout, h, top);
         let past = current.is_some_and(|c| h < c);
         for (from, to, off) in pieces(h, outages) {
-            let fill = shade(if off { SLATE } else { AMBER }, past);
+            let fill = shade(if off { SLATE } else { accent }, past);
             if (from, to) == (0.0, 1.0) {
                 frame.fill(&path, fill);
             } else {

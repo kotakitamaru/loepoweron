@@ -33,6 +33,8 @@ pub const TEXTS: Texts = Texts {
 
     settings: "Налаштування",
     language: "Мова",
+    accent_color: "Колір акценту",
+    default_color: "За замовчуванням",
     before_off: "Перед відключенням",
     before_on: "Перед поверненням світла",
     remind: ("Нагадувати за", "хв"),

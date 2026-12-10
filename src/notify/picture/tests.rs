@@ -21,7 +21,7 @@ fn renders_every_picture() {
         Picture::PowerOn,
         Picture::Day(vec![outage(0, 3)]),
     ] {
-        let image = render(&p).unwrap();
+        let image = render(&p, crate::ui::AMBER).unwrap();
         assert_eq!(image.rgba.len(), (SIZE * SIZE * 4) as usize);
     }
 }
