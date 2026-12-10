@@ -3,21 +3,34 @@ use std::fmt;
 use std::sync::LazyLock;
 
 use anyhow::{Context, Result, bail};
-use chrono::{NaiveDate, NaiveDateTime};
+use chrono::{NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use regex::Regex;
-use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct Time(u16);
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Time(u32);
 
 impl Time {
     fn parse(h: &str, m: &str) -> Result<Self> {
-        let (h, m): (u16, u16) = (h.parse()?, m.parse()?);
+        let (h, m): (u32, u32) = (h.parse()?, m.parse()?);
         if m >= 60 || h * 60 + m > 24 * 60 {
             bail!("invalid time {h}:{m}");
         }
         Ok(Self(h * 60 + m))
+    }
+
+    pub fn from_hours(h: u32) -> Self {
+        Self(h * 60)
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    pub fn day_fraction(self) -> f32 {
+        self.0 as f32 / (24.0 * 60.0)
+    }
+}
+
+impl From<NaiveTime> for Time {
+    fn from(t: NaiveTime) -> Self {
+        Self(t.hour() * 60 + t.minute())
     }
 }
 
@@ -27,13 +40,19 @@ impl fmt::Display for Time {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Outage {
     pub from: Time,
     pub to: Time,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+impl fmt::Display for Outage {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}–{}", self.from, self.to)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Schedule {
     pub date: NaiveDate,
     pub updated_at: NaiveDateTime,
@@ -51,6 +70,26 @@ static UPDATED: LazyLock<Regex> = LazyLock::new(|| {
 static GROUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Група (\d\.\d)\.\s*(.*)$").unwrap());
 static INTERVAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"з (\d{2}):(\d{2}) до (\d{2}):(\d{2})").unwrap());
+
+impl Schedule {
+    pub fn is_off(&self, group: &str, at: NaiveTime) -> bool {
+        let t = Time::from(at);
+        self.groups
+            .get(group)
+            .is_some_and(|o| o.iter().any(|o| o.from <= t && t < o.to))
+    }
+}
+
+pub fn describe(outages: &[Outage]) -> String {
+    if outages.is_empty() {
+        return "power on all day".to_owned();
+    }
+    outages
+        .iter()
+        .map(ToString::to_string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
 
 pub fn is_valid_group(group: &str) -> bool {
     static RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\d\.\d$").unwrap());
@@ -140,6 +179,17 @@ mod tests {
     fn rejects_unknown_group_text() {
         let html = HTML.replace("Електроенергія є", "Щось нове");
         assert!(parse(&html).is_err());
+    }
+
+    #[test]
+    fn detects_outage() {
+        let s = parse(HTML).unwrap().unwrap();
+        let at = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        assert!(s.is_off("1.1", at(10, 0)));
+        assert!(s.is_off("1.2", at(23, 59)));
+        assert!(!s.is_off("1.1", at(13, 0)));
+        assert!(!s.is_off("2.1", at(12, 0)));
+        assert!(!s.is_off("9.9", at(12, 0)));
     }
 
     #[test]

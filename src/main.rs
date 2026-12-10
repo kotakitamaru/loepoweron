@@ -1,6 +1,6 @@
-mod api;
-mod schedule;
-mod store;
+mod config;
+mod loe;
+mod ui;
 
 use std::thread;
 use std::time::Duration;
@@ -9,9 +9,10 @@ use anyhow::{Result, bail};
 use chrono::Local;
 use clap::{Parser, Subcommand};
 
-use api::Api;
-use schedule::Schedule;
-use store::Store;
+use config::Config;
+use loe::api::Api;
+use loe::schedule::{self, Schedule};
+use ui::{popup, tray};
 
 #[derive(Parser)]
 #[command(about = "Lviv (LOE) power outage schedule")]
@@ -33,21 +34,36 @@ enum Command {
     },
     /// Remember a group, e.g. 1.2
     SetGroup { group: String },
-    /// Poll for updates and record them to history
+    /// Poll for updates and print changes
     Watch {
         #[arg(short, long, default_value_t = 5)]
         minutes: u64,
     },
-    /// Show recorded schedule updates
+    /// Run the tray icon
+    Tray {
+        /// Polling interval in minutes
+        #[arg(short, long, default_value_t = 5)]
+        minutes: u64,
+    },
+    /// Open the schedule popup, placed near the given screen point
+    Popup {
+        #[arg(long, requires = "y")]
+        x: Option<f32>,
+        #[arg(long, requires = "x")]
+        y: Option<f32>,
+    },
+    /// Show past schedule updates from the site's archive
     History {
         #[arg(short, long)]
         group: Option<String>,
+        /// Number of latest updates to show
+        #[arg(short = 'n', long, default_value_t = 10)]
+        count: usize,
     },
 }
 
 fn main() -> Result<()> {
-    let store = Store::new()?;
-    let saved_group = store.load_config()?.group;
+    let saved_group = Config::load()?.group;
 
     match Cli::parse().command.unwrap_or(Command::Show {
         group: None,
@@ -55,9 +71,7 @@ fn main() -> Result<()> {
     }) {
         Command::Show { group, all } => {
             let group = if all { None } else { group.or(saved_group) };
-            let schedules = Api::new()?.fetch()?;
-            store.record(schedules.clone())?;
-            for s in &schedules {
+            for s in &Api::new()?.fetch()? {
                 print(s, group.as_deref());
             }
         }
@@ -65,21 +79,30 @@ fn main() -> Result<()> {
             if !schedule::is_valid_group(&group) {
                 bail!("group must look like 1.2");
             }
-            store.save_config(&store::Config { group: Some(group) })?;
+            Config { group: Some(group) }.save()?;
         }
         Command::Watch { minutes } => {
             let api = Api::new()?;
+            let mut last = Vec::new();
             loop {
-                match api.fetch().and_then(|s| store.record(s)) {
-                    Ok(new) => new.iter().for_each(|s| print(s, saved_group.as_deref())),
+                match api.fetch() {
+                    Ok(schedules) => {
+                        for s in schedules.iter().filter(|s| !last.contains(*s)) {
+                            print(s, saved_group.as_deref());
+                        }
+                        last = schedules;
+                    }
                     Err(e) => eprintln!("{}: {e:#}", Local::now().format("%H:%M")),
                 }
                 thread::sleep(Duration::from_secs(minutes * 60));
             }
         }
-        Command::History { group } => {
+        Command::Tray { minutes } => tray::run(Duration::from_secs(minutes * 60))?,
+        Command::Popup { x, y } => popup::run(x.zip(y).map(|(x, y)| iced::Point::new(x, y)))?,
+        Command::History { group, count } => {
             let group = group.or(saved_group);
-            for s in &store.history()? {
+            let archive = Api::new()?.fetch_archive()?;
+            for s in &archive[archive.len().saturating_sub(count)..] {
                 print(s, group.as_deref());
             }
         }
@@ -97,15 +120,6 @@ fn print(schedule: &Schedule, group: Option<&str>) {
         if group.is_some_and(|g| g != name) {
             continue;
         }
-        let text = if outages.is_empty() {
-            "power on".to_owned()
-        } else {
-            outages
-                .iter()
-                .map(|o| format!("{}–{}", o.from, o.to))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-        println!("  {name}: {text}");
+        println!("  {name}: {}", schedule::describe(outages));
     }
 }
