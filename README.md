@@ -20,7 +20,48 @@ Run the same command again to update.
 - Uninstall: `… | sh -s -- --uninstall`
 
 Needs a tray (built into KDE; the `tray` module in waybar) and a notification daemon
-(built into KDE; mako, dunst or swaync on Hyprland).
+(built into KDE; mako, dunst or swaync on Hyprland). See [Limitations](#limitations) for
+supported systems.
+
+## How it works
+
+- **Data.** The schedule comes from the same JSON API the LOE site uses
+  (`api.loe.lviv.ua`): one item for today, one for tomorrow (empty until published). Each is a
+  short text like "Група 1.2. Електроенергії немає з 17:00 до 20:00." that the app parses.
+  Nothing is stored locally besides your settings; the LOE site keeps its own archive
+  (`loepoweron history` reads it).
+- **Tray.** `loepoweron tray` stays running: it fetches the schedule every few minutes (Settings →
+  Updates), shows the current state as its icon (amber dot: power on, ring: off, grey: no
+  schedule) and tooltip, and sends notifications. Only one tray runs; starting it again opens
+  the popup.
+- **Popup.** Clicking the icon starts a separate, short-lived popup process: a Wayland overlay
+  (layer-shell) placed next to the click. It fetches fresh data when it opens and closes on Esc
+  or a click outside. Settings open in the same popup from the tray menu.
+- **Notifications.** Reminders a set number of minutes before the power goes off or comes back
+  (back-to-back outages, also across midnight, count as one), and a notification when a
+  published schedule changes or tomorrow's appears — for your group, all groups, or never.
+  Clicking one opens the popup. They go through the standard desktop notification service
+  (D-Bus).
+- **Settings** are saved in `~/.config/loepoweron/config.toml`; the tray picks up changes
+  within a second.
+
+## Limitations
+
+- **Linux on Wayland only**, with a compositor that supports layer-shell: KDE Plasma, Hyprland,
+  Sway and other wlroots compositors. Not GNOME (no layer-shell, and no tray without an
+  extension), not X11, not Windows or macOS.
+- **x86_64 with glibc.** Not ARM, not musl distros like Alpine. NixOS needs `nix-ld`.
+- **LOE (Lviv region) only**, groups 1.1–6.2. If LOE changes the wording of the schedule text,
+  the app can't read it until it is updated.
+- **Changes are noticed only while the tray runs.** The first fetch after start is the baseline,
+  so changes made while it was off aren't reported. Restarting the tray inside a reminder
+  window may repeat that reminder.
+- **No automatic updates.** Re-run the install command to update.
+- The popup doesn't refresh while it stays open, and opens on the screen the compositor picks,
+  which may not be the one with the tray on multi-monitor setups.
+- Test notifications from Settings don't open the popup when clicked (they're sent by the
+  short-lived popup process, not the tray).
+- The interface is in English and Ukrainian; command-line output is English only.
 
 ## Build from source
 

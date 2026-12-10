@@ -24,7 +24,8 @@ install_app() {
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
     echo "Downloading $URL"
-    curl -fsSL "$URL" | tar -xz -C "$tmp"
+    curl -fsSL -o "$tmp/loepoweron.tar.gz" "$URL"
+    tar -xzf "$tmp/loepoweron.tar.gz" -C "$tmp"
 
     install -Dm755 "$tmp/loepoweron/loepoweron" "$BIN"
     install -Dm644 "$tmp/loepoweron/loepoweron.svg" "$ICON"
@@ -36,7 +37,7 @@ Name=Power outages
 Name[uk]=Відключення світла
 Comment=Lviv (LOE) power outage schedule
 Comment[uk]=Графік відключень світла у Львові
-Exec=$BIN tray
+Exec="$BIN" tray
 Icon=loepoweron
 Terminal=false
 Categories=Utility;
