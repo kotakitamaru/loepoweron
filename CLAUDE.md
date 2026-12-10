@@ -11,6 +11,7 @@ Personal tool, not a product.
 - Prefer few dependencies; don't add a crate for something a few lines can do.
 - Add tests for parsing logic.
 - Must work on Wayland: KDE Plasma (this PC) and Hyprland + waybar (main PC).
+- Commits: no `Co-Authored-By` (or any Claude attribution) lines in commit messages.
 - Never open the popup/tray on the user's screen while testing without asking: the popup
   grabs the keyboard and closes on any click.
 
