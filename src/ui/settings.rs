@@ -103,7 +103,7 @@ pub fn view<'a>(config: &'a Config, form: &'a Form) -> Element<'a, Msg> {
     let scopes = [
         (t.my_group, ChangeScope::MyGroup),
         (t.all_groups, ChangeScope::All),
-        (t.off, ChangeScope::Off),
+        (t.never, ChangeScope::Off),
     ]
     .map(|(label, scope)| groups::cell(label, config.notify_changes == scope, Msg::Changes(scope)));
 
@@ -114,7 +114,7 @@ pub fn view<'a>(config: &'a Config, form: &'a Form) -> Element<'a, Msg> {
             groups::grid(GROUPS, config.group.as_deref(), Msg::Group)
         ),
         section(
-            t.reminders,
+            t.notifications,
             column![
                 switch(t.before_off, config.remind_before_off, Msg::RemindOff),
                 switch(t.before_on, config.remind_before_on, Msg::RemindOn),
@@ -126,20 +126,20 @@ pub fn view<'a>(config: &'a Config, form: &'a Form) -> Element<'a, Msg> {
                     reminders_on,
                     Msg::RemindMinutes
                 ),
+                column![
+                    text(t.on_schedule_change).size(13).color(color(MUTED)),
+                    row(scopes).spacing(6),
+                ]
+                .spacing(6),
+                column![
+                    groups::cell(t.send_test, false, Msg::SendTest),
+                    text(form.test_result.as_deref().unwrap_or_default())
+                        .size(12)
+                        .color(color(FAINT)),
+                ]
+                .spacing(6),
             ]
-            .spacing(10)
-            .into()
-        ),
-        section(t.schedule_changes, row(scopes).spacing(6).into()),
-        section(
-            t.notifications,
-            column![
-                groups::cell(t.send_test, false, Msg::SendTest),
-                text(form.test_result.as_deref().unwrap_or_default())
-                    .size(12)
-                    .color(color(FAINT)),
-            ]
-            .spacing(6)
+            .spacing(12)
             .into()
         ),
         section(

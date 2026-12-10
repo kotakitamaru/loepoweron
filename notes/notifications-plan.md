@@ -66,8 +66,10 @@ Look (design N3, chosen on the canvas):
 - Tray menu: Open · Settings… · Quit.
 - "Settings…" runs `popup --settings`: the same card, showing `ui/settings.rs` instead of the
   schedule (top-right, closes on outside click / Esc like the popup).
-- Sections: Group (grid) · Reminders (two toggles + "Remind [15] min before") ·
-  Schedule changes (My group / All groups / Off) · Updates ("Check every [5] min").
+- Sections: Language · Group (grid) · Notifications (two reminder toggles, "Remind [15] min
+  before", "Notify when the schedule changes: My group / All groups / Never", test button) ·
+  Updates ("Check every [5] min"). The change option sits under Notifications on purpose: on its
+  own it read like a filter on which schedules are fetched.
 - Everything saves immediately; a number field saves only while valid (red border + range hint
   otherwise). The tray re-reads config every minute.
 - "Send test notifications" button in settings sends one of each kind with made-up times
