@@ -61,15 +61,19 @@ Chosen from mockups at https://claude.ai/artifact/FBRKCpfaYrQKj89iBH9gCZ (rows G
 
 ## Install
 
-- `./install.sh` → `cargo install --path . --locked` (release, stripped, ~25 MB because of
-  wgpu), icon in `~/.local/share/icons/hicolor/scalable/apps/`, app-menu entry in
-  `~/.local/share/applications/loepoweron.desktop` (Exec uses the absolute binary path, since
-  launchers may not have `~/.cargo/bin` on PATH). `--autostart` also copies it to
-  `~/.config/autostart` (KDE). Hyprland doesn't read XDG autostart: use
-  `exec-once = ~/.cargo/bin/loepoweron tray`.
+- Repo: https://github.com/kotakitamaru/loepoweron (public, MIT).
+- `curl -fsSL https://github.com/kotakitamaru/loepoweron/releases/latest/download/install.sh | sh`
+  downloads `loepoweron-linux-x86_64.tar.gz` (binary, icon, LICENSE) from the latest release and
+  installs to `~/.local/bin`, `~/.local/share/{icons,applications}`; `--autostart`, `--uninstall`.
+  `LOEPOWERON_URL` overrides the download (used to test with a local tarball and a fake HOME).
+- Release: bump version, tag `vX.Y.Z`, push the tag → `.github/workflows/release.yml` builds in
+  an `ubuntu:22.04` container (glibc 2.35; a Fedora build needs glibc 2.44) and creates the
+  release with the tarball and install.sh. The workflow fails if the tag ≠ Cargo.toml version.
+- The binary links only glibc; Wayland, xkbcommon and GPU libraries are loaded at runtime.
 - Only one tray runs (lock file in the runtime dir); starting it again opens the popup.
 - The tray checks every second whether config.toml changed, so group/language changes from the
   popup show up in the tooltip right away.
+- Developer install from source: `cargo install --path . --locked`.
 
 ## Windows (not planned)
 

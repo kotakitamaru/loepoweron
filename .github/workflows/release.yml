@@ -1,0 +1,59 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    # Built on an older distro so the binary also runs where glibc is older.
+    container: ubuntu:22.04
+    steps:
+      - name: Install build tools
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates curl git build-essential pkg-config libxkbcommon-dev libwayland-dev
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "v$version" = "$GITHUB_REF_NAME" || { echo "Tag $GITHUB_REF_NAME, Cargo.toml $version"; exit 1; }
+
+      - run: cargo build --release --locked
+
+      - name: Package
+        run: |
+          mkdir -p dist/loepoweron
+          cp target/release/loepoweron assets/loepoweron.svg LICENSE dist/loepoweron/
+          tar -C dist -czf loepoweron-linux-x86_64.tar.gz loepoweron
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            loepoweron-linux-x86_64.tar.gz
+            install.sh
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+
+      - run: >
+          gh release create "$GITHUB_REF_NAME"
+          loepoweron-linux-x86_64.tar.gz install.sh
+          --repo "$GITHUB_REPOSITORY" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}

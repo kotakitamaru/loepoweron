@@ -21,7 +21,8 @@ Group code into folders by feature (one module per concern), not one flat `src/`
 Use `folder/mod.rs` as the module root. Keep `main.rs` to the CLI only.
 
 ```
-install.sh      user install: binary, icon, app-menu entry (--autostart)
+install.sh      installs the latest GitHub release (curl one-liner; --autostart, --uninstall)
+.github/        release workflow: tag vX.Y.Z → build on ubuntu:22.04 → GitHub Release
 assets/         app icon
 src/
   main.rs       CLI (clap) and command dispatch
