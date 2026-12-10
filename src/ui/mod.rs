@@ -9,6 +9,7 @@ use chrono::{NaiveDateTime, NaiveTime};
 use iced::font::Weight;
 use iced::{Color, Font};
 
+use crate::i18n::{Texts, fill};
 use crate::loe::schedule::{Period, Status};
 
 pub const AMBER: [u8; 3] = [0xf4, 0xb7, 0x40];
@@ -31,34 +32,27 @@ fn semibold() -> Font {
 }
 
 /// Headline and detail line for the current power status.
-fn describe(status: Option<Status>, now: NaiveDateTime) -> (&'static str, String) {
+fn describe(status: Option<Status>, now: NaiveDateTime, t: &Texts) -> (&'static str, String) {
     match status {
-        None => (
-            "No schedule",
-            "today's schedule is not available".to_owned(),
-        ),
-        Some(Status::On { next_outage: None }) => ("Lights on", "no outages scheduled".to_owned()),
+        None => (t.no_schedule, t.no_schedule_detail.to_owned()),
+        Some(Status::On { next_outage: None }) => (t.lights_on, t.no_outages.to_owned()),
         Some(Status::On {
             next_outage: Some(p),
         }) => {
             let detail = if p.from.date() == now.date() {
-                format!("dark {}, in {}", range(p), duration(p.from - now))
+                fill(t.dark_in, &[&range(p), &duration(p.from - now, t)])
             } else {
-                format!("dark tomorrow {}", range(p))
+                fill(t.dark_tomorrow, &[&range(p)])
             };
-            ("Lights on", detail)
+            (t.lights_on, detail)
         }
         Some(Status::Off { until }) => {
             let detail = if until.date() == now.date() || until.time() == NaiveTime::MIN {
-                format!(
-                    "back at {}, in {}",
-                    clock(until, now),
-                    duration(until - now)
-                )
+                fill(t.back_in, &[&clock(until, now), &duration(until - now, t)])
             } else {
-                format!("back tomorrow at {}", until.format("%H:%M"))
+                fill(t.back_tomorrow, &[&until.format("%H:%M").to_string()])
             };
-            ("Lights off", detail)
+            (t.lights_off, detail)
         }
     }
 }
@@ -75,11 +69,13 @@ pub(crate) fn clock(t: NaiveDateTime, day: NaiveDateTime) -> String {
     }
 }
 
-pub(crate) fn duration(d: chrono::TimeDelta) -> String {
+pub(crate) fn duration(d: chrono::TimeDelta, t: &Texts) -> String {
     let (h, m) = (d.num_hours(), d.num_minutes() % 60);
+    let hours = fill(t.hours, &[&h.to_string()]);
+    let minutes = fill(t.minutes, &[&m.to_string()]);
     match (h, m) {
-        (0, m) => format!("{m} min"),
-        (h, 0) => format!("{h} h"),
-        (h, m) => format!("{h} h {m} min"),
+        (0, _) => minutes,
+        (_, 0) => hours,
+        _ => format!("{hours} {minutes}"),
     }
 }

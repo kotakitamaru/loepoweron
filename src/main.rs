@@ -1,4 +1,5 @@
 mod config;
+mod i18n;
 mod loe;
 mod notify;
 mod ui;

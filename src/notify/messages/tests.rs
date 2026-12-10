@@ -1,4 +1,5 @@
 use super::*;
+use crate::i18n::Lang;
 use crate::loe::schedule::{Period, Schedule, parse};
 use crate::notify::picture::Picture;
 
@@ -15,6 +16,10 @@ fn at(s: &str) -> NaiveDateTime {
     NaiveDateTime::parse_from_str(s, "%d.%m.%Y %H:%M").unwrap()
 }
 
+fn en() -> &'static Texts {
+    Lang::En.texts()
+}
+
 fn today() -> NaiveDate {
     at("10.12.2026 00:00").date()
 }
@@ -25,14 +30,14 @@ fn reminder_text() {
         from: at("10.12.2026 17:00"),
         to: at("11.12.2026 00:00"),
     };
-    let off = reminder(Reminder::Off(p), "1.2", at("10.12.2026 16:45"));
+    let off = reminder(Reminder::Off(p), "1.2", at("10.12.2026 16:45"), en());
     assert_eq!(off.summary, "Power off in 15 min");
     assert_eq!(
         off.body,
         "<b>17:00 – 24:00</b> · 7 h without power\nGroup 1.2"
     );
     assert_eq!(off.picture, Some(Picture::PowerOff));
-    let on = reminder(Reminder::On(p), "1.2", at("10.12.2026 23:50"));
+    let on = reminder(Reminder::On(p), "1.2", at("10.12.2026 23:50"), en());
     assert_eq!(on.summary, "Power back in 10 min");
     assert_eq!(on.body, "<b>at 24:00</b>\nGroup 1.2");
     assert_eq!(on.picture, Some(Picture::PowerOn));
@@ -59,22 +64,29 @@ fn my_group_change() {
                 now <b>16:00–20:00</b> · 1 h more without power\n\
                 Group 1.2";
     assert_eq!(
-        changes(&c, ChangeScope::MyGroup, Some("1.2"), today()),
+        changes(&c, ChangeScope::MyGroup, Some("1.2"), today(), en()),
         [Notification {
+            texts: en(),
             summary: "Schedule changed · today".to_owned(),
             body: mine.to_owned(),
             picture: Some(Picture::Day(new[0].groups["1.2"].clone())),
         }]
     );
     assert_eq!(
-        changes(&c, ChangeScope::All, Some("1.2"), today())[0].body,
+        changes(&c, ChangeScope::All, Some("1.2"), today(), en())[0].body,
         format!("{mine}\nChanged: groups 1.2, 2.1")
     );
-    let others = changes(&c, ChangeScope::All, Some("3.1"), today());
+    let others = changes(&c, ChangeScope::All, Some("3.1"), today(), en());
     assert_eq!(others[0].body, "Changed: groups 1.2, 2.1");
     assert_eq!(others[0].picture, None);
-    assert_eq!(changes(&c, ChangeScope::MyGroup, Some("3.1"), today()), []);
-    assert_eq!(changes(&c, ChangeScope::Off, Some("1.2"), today()), []);
+    assert_eq!(
+        changes(&c, ChangeScope::MyGroup, Some("3.1"), today(), en()),
+        []
+    );
+    assert_eq!(
+        changes(&c, ChangeScope::Off, Some("1.2"), today(), en()),
+        []
+    );
 }
 
 #[test]
@@ -82,11 +94,50 @@ fn tomorrow_published() {
     let new = [day("11.12.2026", &["1.2. Електроенергія є."])];
     let c = schedule::changes(&[], &new);
     assert_eq!(
-        changes(&c, ChangeScope::MyGroup, Some("1.2"), today()),
+        changes(&c, ChangeScope::MyGroup, Some("1.2"), today(), en()),
         [Notification {
-            summary: "Tomorrow's schedule is out".to_owned(),
+            texts: en(),
+            summary: "Schedule for tomorrow is out".to_owned(),
             body: "<b>power on all day</b>\nGroup 1.2".to_owned(),
             picture: Some(Picture::Day(Vec::new())),
         }]
+    );
+}
+
+#[test]
+fn ukrainian_text() {
+    let uk = Lang::Uk.texts();
+    let old = [day(
+        "10.12.2026",
+        &["1.2. Електроенергії немає з 17:00 до 20:00."],
+    )];
+    let new = [day(
+        "10.12.2026",
+        &["1.2. Електроенергії немає з 17:00 до 19:30."],
+    )];
+    let n = &changes(
+        &schedule::changes(&old, &new),
+        ChangeScope::MyGroup,
+        Some("1.2"),
+        today(),
+        uk,
+    )[0];
+    assert_eq!(n.summary, "Графік змінено · сьогодні");
+    assert_eq!(
+        n.body,
+        "<i>було 17:00–20:00</i>\n\
+         тепер <b>17:00–19:30</b> · на 30 хв менше без світла\n\
+         Група 1.2"
+    );
+
+    let p = Period {
+        from: at("10.12.2026 17:00"),
+        to: at("10.12.2026 20:30"),
+    };
+    let off = reminder(Reminder::Off(p), "1.2", at("10.12.2026 16:45"), uk);
+    assert_eq!(off.summary, "Відключення через 15 хв");
+    assert_eq!(
+        off.body,
+        "<b>17:00 – 20:30</b> · 3 год 30 хв без світла\nГрупа 1.2"
     );
 }

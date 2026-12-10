@@ -16,6 +16,7 @@ use super::settings::{self, Form};
 use super::timeline::{self, Timeline};
 use super::{BORDER, CARD, FAINT, MUTED, TEXT, color, describe, semibold};
 use crate::config::Config;
+use crate::i18n::{Texts, fill};
 use crate::loe::api::Api;
 use crate::loe::schedule::{self, Schedule, Status};
 
@@ -57,7 +58,8 @@ fn update(popup: &mut Popup, message: Message) -> Task<Message> {
             popup.picking = false;
             popup.config.group = Some(g);
             if let Err(e) = popup.config.save() {
-                popup.state = State::Failed(format!("Cannot save group: {e:#}"));
+                let t = popup.config.language.texts();
+                popup.state = State::Failed(fill(t.cannot_save, &[&format!("{e:#}")]));
             }
         }
         Message::Settings(msg) => {
@@ -65,7 +67,8 @@ fn update(popup: &mut Popup, message: Message) -> Task<Message> {
                 && settings::update(&mut popup.config, form, msg)
                 && let Err(e) = popup.config.save()
             {
-                popup.state = State::Failed(format!("Cannot save settings: {e:#}"));
+                let t = popup.config.language.texts();
+                popup.state = State::Failed(fill(t.cannot_save, &[&format!("{e:#}")]));
                 popup.settings = None;
             }
         }
@@ -108,7 +111,9 @@ fn card(popup: &Popup) -> Element<'_, Message> {
     let now = Local::now().naive_local();
     let content: Element<_> = match (&popup.settings, &popup.state) {
         (Some(form), _) => column![
-            text("Settings").size(15).font(semibold()),
+            text(popup.config.language.texts().settings)
+                .size(15)
+                .font(semibold()),
             settings::view(&popup.config, form).map(Message::Settings),
         ]
         .spacing(16)
@@ -141,13 +146,14 @@ fn schedule_view<'a>(
     state: &'a State,
     now: NaiveDateTime,
 ) -> Element<'a, Message> {
+    let t = popup.config.language.texts();
     match state {
-        State::Loading => text("Loading…").color(color(MUTED)).into(),
+        State::Loading => text(t.loading).color(color(MUTED)).into(),
         State::Failed(e) => text(e.as_str()).color(color(MUTED)).into(),
         State::Loaded(schedules) => {
             let group = popup.config.group.as_deref();
             let open = popup.picking || group.is_none();
-            let mut col = column![header(schedules, group, open, now)].spacing(20);
+            let mut col = column![header(t, schedules, group, open, now)].spacing(20);
             if open {
                 let all = schedules
                     .first()
@@ -158,9 +164,10 @@ fn schedule_view<'a>(
             if let Some(group) = group {
                 let today = now.date();
                 col = col
-                    .push(day("Today", today, schedules, group, Some(now)))
+                    .push(day(t, t.today, today, schedules, group, Some(now)))
                     .push(day(
-                        "Tomorrow",
+                        t,
+                        t.tomorrow,
                         today + TimeDelta::days(1),
                         schedules,
                         group,
@@ -173,6 +180,7 @@ fn schedule_view<'a>(
 }
 
 fn header<'a>(
+    t: &'static Texts,
     schedules: &'a [Schedule],
     group: Option<&'a str>,
     picking: bool,
@@ -180,8 +188,8 @@ fn header<'a>(
 ) -> Element<'a, Message> {
     let status = group.and_then(|g| schedule::status(schedules, g, now));
     let (title, detail) = match group {
-        Some(_) => describe(status, now),
-        None => ("Select your group", String::new()),
+        Some(_) => describe(status, now, t),
+        None => (t.select_group, String::new()),
     };
     let lit = !matches!(status, Some(Status::Off { .. }));
 
@@ -199,7 +207,7 @@ fn header<'a>(
         left,
         container(
             column![
-                text("Group").size(13).font(semibold()),
+                text(t.group).size(13).font(semibold()),
                 groups::toggle(group, picking, Message::TogglePicker),
             ]
             .align_x(alignment::Horizontal::Right)
@@ -212,6 +220,7 @@ fn header<'a>(
 }
 
 fn day<'a>(
+    t: &Texts,
     label: &'a str,
     date: NaiveDate,
     schedules: &'a [Schedule],
@@ -220,8 +229,8 @@ fn day<'a>(
 ) -> Element<'a, Message> {
     let schedule = schedules.iter().find(|s| s.date == date);
     let note = schedule.map_or_else(
-        || "not published yet".to_owned(),
-        |s| format!("updated {}", s.updated_at.format("%H:%M")),
+        || t.not_published.to_owned(),
+        |s| fill(t.updated, &[&s.updated_at.format("%H:%M").to_string()]),
     );
     let timeline = Timeline {
         outages: schedule.map(|s| s.groups.get(group).cloned().unwrap_or_default()),

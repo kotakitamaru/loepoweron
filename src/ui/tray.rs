@@ -11,6 +11,7 @@ use ksni::{Icon, MenuItem, ToolTip};
 
 use super::{AMBER, FAINT, describe};
 use crate::config::Config;
+use crate::i18n::{Lang, fill};
 use crate::loe::api::Api;
 use crate::loe::schedule::{self, Reminder, Schedule, Status};
 use crate::notify::{self, Notification, Notifier};
@@ -21,6 +22,7 @@ const RING_WIDTH: i32 = 5;
 
 struct Tray {
     group: Option<String>,
+    lang: Lang,
     schedules: Vec<Schedule>,
     popup: Option<Child>,
 }
@@ -79,7 +81,7 @@ impl ksni::Tray for Tray {
     }
 
     fn title(&self) -> String {
-        "Power outages".into()
+        self.lang.texts().app.into()
     }
 
     fn icon_pixmap(&self) -> Vec<Icon> {
@@ -91,11 +93,12 @@ impl ksni::Tray for Tray {
     }
 
     fn tool_tip(&self) -> ToolTip {
+        let t = self.lang.texts();
         let (title, description) = match &self.group {
-            None => ("Power outages".to_owned(), "No group selected".to_owned()),
+            None => (t.app.to_owned(), t.no_group.to_owned()),
             Some(g) => {
-                let (headline, detail) = describe(self.status(), Local::now().naive_local());
-                (format!("{headline} · group {g}"), detail)
+                let (headline, detail) = describe(self.status(), Local::now().naive_local(), t);
+                (fill(t.tooltip, &[headline, g]), detail)
             }
         };
         ToolTip {
@@ -111,22 +114,23 @@ impl ksni::Tray for Tray {
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
+        let t = self.lang.texts();
         vec![
             StandardItem {
-                label: "Open".into(),
+                label: t.menu_open.into(),
                 activate: Box::new(|tray: &mut Self| tray.open_popup(false)),
                 ..Default::default()
             }
             .into(),
             StandardItem {
-                label: "Settings…".into(),
+                label: t.menu_settings.into(),
                 activate: Box::new(|tray: &mut Self| tray.open_popup(true)),
                 ..Default::default()
             }
             .into(),
             MenuItem::Separator,
             StandardItem {
-                label: "Quit".into(),
+                label: t.menu_quit.into(),
                 activate: Box::new(|_| std::process::exit(0)),
                 ..Default::default()
             }
@@ -155,8 +159,10 @@ fn circle([r, g, b]: [u8; 3], hollow: bool) -> Icon {
 
 pub fn run() -> Result<()> {
     let api = Api::new()?;
+    let config = Config::load()?;
     let handle = Tray {
-        group: Config::load()?.group,
+        group: config.group,
+        lang: config.language,
         schedules: Vec::new(),
         popup: None,
     }
@@ -198,7 +204,9 @@ pub fn run() -> Result<()> {
                     if let Some(old) = &schedules {
                         let changes = schedule::changes(old, &new);
                         let group = config.group.as_deref();
-                        for n in notify::changes(&changes, config.notify_changes, group, now.date())
+                        let t = config.language.texts();
+                        for n in
+                            notify::changes(&changes, config.notify_changes, group, now.date(), t)
                         {
                             send(n);
                         }
@@ -216,7 +224,7 @@ pub fn run() -> Result<()> {
                     Reminder::On(_) => config.remind_before_on,
                 };
                 if wanted && reminded.insert(r) {
-                    send(notify::reminder(r, group, now));
+                    send(notify::reminder(r, group, now, config.language.texts()));
                 }
             }
             reminded.retain(|r: &Reminder| r.at() > now);
@@ -225,6 +233,7 @@ pub fn run() -> Result<()> {
         let current = schedules.clone();
         handle.update(|tray| {
             tray.group = config.group;
+            tray.lang = config.language;
             if let Some(s) = current {
                 tray.schedules = s;
             }

@@ -22,14 +22,16 @@ Use `folder/mod.rs` as the module root. Keep `main.rs` to the CLI only.
 ```
 src/
   main.rs       CLI (clap) and command dispatch
-  config.rs     saved settings (selected group)
+  config.rs     saved settings (group, language, reminders, …)
+  i18n/         UI language: mod.rs (Lang, Texts, fill), en.rs, uk.rs
   loe/          the LOE data source: api.rs (HTTP), schedule.rs (types + parser)
   ui/           desktop UI: tray.rs (ksni), popup.rs (iced layer-shell),
                 settings.rs, groups.rs, timeline.rs (canvas)
   notify/       desktop notifications: mod.rs (D-Bus), messages.rs (texts), picture.rs (image)
 ```
 
-New feature → new folder.
+New feature → new folder. Every user-facing string goes through `i18n` (add it to `Texts`
+and to both en.rs and uk.rs); CLI output and internal errors stay English.
 Unit tests go in a separate file: `foo.rs` declares `#[cfg(test)] mod tests;` and the tests live
 in `foo/tests.rs` (still a child module, so private items are reachable).
 

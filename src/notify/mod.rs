@@ -29,7 +29,7 @@ impl Notifier {
     }
 
     pub fn send(&self, n: &Notification) -> zbus::Result<()> {
-        let actions = ["default", "Open"];
+        let actions = ["default", n.texts.menu_open];
         let mut hints: HashMap<&str, Value> = HashMap::new();
         if let Some(image) = n.picture.as_ref().and_then(picture::render) {
             let size = i32::try_from(image.size).unwrap_or_default();
@@ -44,7 +44,7 @@ impl Notifier {
             Some(SERVICE),
             "Notify",
             &(
-                "Power outages",
+                n.texts.app,
                 0u32,
                 "",
                 &n.summary,

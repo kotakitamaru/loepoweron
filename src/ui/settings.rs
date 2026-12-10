@@ -6,6 +6,7 @@ use chrono::Local;
 use super::groups;
 use super::{AMBER, BORDER, CARD, FAINT, MUTED, SLATE, TEXT, color, semibold};
 use crate::config::{ChangeScope, Config};
+use crate::i18n::{Lang, Texts, fill};
 use crate::notify::{self, Notifier};
 
 const GROUPS: [&str; 12] = [
@@ -38,6 +39,7 @@ pub enum Msg {
     RemindOn(bool),
     RemindMinutes(String),
     Changes(ChangeScope),
+    Language(Lang),
     RefreshMinutes(String),
     SendTest,
 }
@@ -49,6 +51,7 @@ pub fn update(config: &mut Config, form: &mut Form, msg: Msg) -> bool {
         Msg::RemindOff(on) => config.remind_before_off = on,
         Msg::RemindOn(on) => config.remind_before_on = on,
         Msg::Changes(scope) => config.notify_changes = scope,
+        Msg::Language(lang) => config.language = lang,
         Msg::RemindMinutes(s) => {
             let value = minutes(&s, REMIND_RANGE);
             form.remind = s;
@@ -56,7 +59,8 @@ pub fn update(config: &mut Config, form: &mut Form, msg: Msg) -> bool {
             config.remind_minutes = v;
         }
         Msg::SendTest => {
-            form.test_result = Some(send_samples(config.group.as_deref().unwrap_or("1.2")));
+            let group = config.group.as_deref().unwrap_or("1.2");
+            form.test_result = Some(send_samples(group, config.language.texts()));
             return false;
         }
         Msg::RefreshMinutes(s) => {
@@ -69,16 +73,16 @@ pub fn update(config: &mut Config, form: &mut Form, msg: Msg) -> bool {
     true
 }
 
-fn send_samples(group: &str) -> String {
+fn send_samples(group: &str, t: &'static Texts) -> String {
     let now = Local::now().naive_local();
     let sent = Notifier::new().and_then(|n| {
-        notify::samples(group, now)
+        notify::samples(group, now, t)
             .iter()
             .try_for_each(|sample| n.send(sample))
     });
     match sent {
-        Ok(()) => "Sent".to_owned(),
-        Err(e) => format!("Failed: {e}"),
+        Ok(()) => t.sent.to_owned(),
+        Err(e) => fill(t.failed, &[&e.to_string()]),
     }
 }
 
@@ -88,34 +92,35 @@ fn minutes(s: &str, (min, max): (u32, u32)) -> Option<u32> {
 
 pub fn view<'a>(config: &'a Config, form: &'a Form) -> Element<'a, Msg> {
     let reminders_on = config.remind_before_off || config.remind_before_on;
+    let t = config.language.texts();
+    let languages = Lang::ALL.map(|lang| {
+        groups::cell(
+            lang.texts().language_name,
+            config.language == lang,
+            Msg::Language(lang),
+        )
+    });
     let scopes = [
-        ("My group", ChangeScope::MyGroup),
-        ("All groups", ChangeScope::All),
-        ("Off", ChangeScope::Off),
+        (t.my_group, ChangeScope::MyGroup),
+        (t.all_groups, ChangeScope::All),
+        (t.off, ChangeScope::Off),
     ]
     .map(|(label, scope)| groups::cell(label, config.notify_changes == scope, Msg::Changes(scope)));
 
     column![
+        section(t.language, row(languages).spacing(6).into()),
         section(
-            "Group",
+            t.group,
             groups::grid(GROUPS, config.group.as_deref(), Msg::Group)
         ),
         section(
-            "Reminders",
+            t.reminders,
             column![
-                switch(
-                    "Before power goes off",
-                    config.remind_before_off,
-                    Msg::RemindOff
-                ),
-                switch(
-                    "Before power comes back",
-                    config.remind_before_on,
-                    Msg::RemindOn
-                ),
+                switch(t.before_off, config.remind_before_off, Msg::RemindOff),
+                switch(t.before_on, config.remind_before_on, Msg::RemindOn),
                 minutes_field(
-                    "Remind",
-                    "min before",
+                    t.remind.0,
+                    t.remind.1,
                     &form.remind,
                     REMIND_RANGE,
                     reminders_on,
@@ -125,11 +130,11 @@ pub fn view<'a>(config: &'a Config, form: &'a Form) -> Element<'a, Msg> {
             .spacing(10)
             .into()
         ),
-        section("Schedule changes", row(scopes).spacing(6).into()),
+        section(t.schedule_changes, row(scopes).spacing(6).into()),
         section(
-            "Notifications",
+            t.notifications,
             column![
-                groups::cell("Send test notifications", false, Msg::SendTest),
+                groups::cell(t.send_test, false, Msg::SendTest),
                 text(form.test_result.as_deref().unwrap_or_default())
                     .size(12)
                     .color(color(FAINT)),
@@ -138,10 +143,10 @@ pub fn view<'a>(config: &'a Config, form: &'a Form) -> Element<'a, Msg> {
             .into()
         ),
         section(
-            "Updates",
+            t.updates,
             minutes_field(
-                "Check every",
-                "min",
+                t.check_every.0,
+                t.check_every.1,
                 &form.refresh,
                 REFRESH_RANGE,
                 true,

@@ -2,40 +2,45 @@ use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 
 use super::picture::Picture;
 use crate::config::ChangeScope;
+use crate::i18n::{Texts, fill};
 use crate::loe::schedule::{self, Change, Outage, Period, Reminder};
 use crate::ui::{clock, duration, range};
 
 /// `body` may use the basic markup notification servers support: `<b>`, `<i>`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Notification {
+    /// The language it is written in; also gives the app name and action label.
+    pub texts: &'static Texts,
     pub summary: String,
     pub body: String,
     pub picture: Option<Picture>,
 }
 
-pub fn reminder(r: Reminder, group: &str, now: NaiveDateTime) -> Notification {
-    let left = duration(TimeDelta::minutes(
-        (r.at() - now + TimeDelta::seconds(59)).num_minutes(),
-    ));
+pub fn reminder(r: Reminder, group: &str, now: NaiveDateTime, t: &'static Texts) -> Notification {
+    let left = duration(
+        TimeDelta::minutes((r.at() - now + TimeDelta::seconds(59)).num_minutes()),
+        t,
+    );
     let (summary, body, picture) = match r {
         Reminder::Off(p) => (
-            format!("Power off in {left}"),
+            fill(t.power_off_in, &[&left]),
             format!(
-                "<b>{}</b> · {} without power",
+                "<b>{}</b> · {}",
                 range(p),
-                duration(p.to - p.from)
+                fill(t.without_power, &[&duration(p.to - p.from, t)])
             ),
             Picture::PowerOff,
         ),
         Reminder::On(p) => (
-            format!("Power back in {left}"),
-            format!("<b>at {}</b>", clock(p.to, p.from)),
+            fill(t.power_on_in, &[&left]),
+            format!("<b>{}</b>", fill(t.at, &[&clock(p.to, p.from)])),
             Picture::PowerOn,
         ),
     };
     Notification {
+        texts: t,
         summary,
-        body: format!("{body}\nGroup {group}"),
+        body: format!("{body}\n{}", fill(t.group_n, &[group])),
         picture: Some(picture),
     }
 }
@@ -46,6 +51,7 @@ pub fn changes(
     scope: ChangeScope,
     group: Option<&str>,
     today: NaiveDate,
+    t: &'static Texts,
 ) -> Vec<Notification> {
     if scope == ChangeScope::Off {
         return Vec::new();
@@ -61,39 +67,40 @@ pub fn changes(
                 return None;
             }
             let published = day.iter().any(|c| c.before.is_none());
-            let label = day_label(date, today);
 
             let mut lines = Vec::new();
             if let Some(c) = mine {
+                let group_line = fill(t.group_n, &[c.group]);
                 match c.before {
-                    None => lines.push(format!(
-                        "{}\nGroup {}{}",
-                        bold_times(c.after),
-                        c.group,
-                        total(c.after)
-                    )),
+                    None => {
+                        lines.push(bold_times(c.after, t));
+                        lines.push(format!("{group_line}{}", total(c.after, t)));
+                    }
                     Some(before) => {
-                        lines.push(format!("<i>was {}</i>", schedule::describe(before)));
-                        lines.push(format!(
-                            "now {}{}",
-                            bold_times(c.after),
-                            delta(before, c.after)
-                        ));
-                        lines.push(format!("Group {}", c.group));
+                        let was = times(before, t);
+                        lines.push(format!("<i>{}</i>", fill(t.was, &[&was])));
+                        let now = fill(t.now, &[&bold_times(c.after, t)]);
+                        lines.push(format!("{now}{}", delta(before, c.after, t)));
+                        lines.push(group_line);
                     }
                 }
             }
             if scope == ChangeScope::All && !published {
                 let groups: Vec<_> = day.iter().map(|c| c.group).collect();
-                lines.push(format!("Changed: groups {}", groups.join(", ")));
+                lines.push(fill(t.changed_groups, &[&groups.join(", ")]));
             }
 
-            let summary = if published {
-                format!("{label}'s schedule is out")
-            } else {
-                format!("Schedule changed · {}", label.to_lowercase())
-            };
+            let day = day_label(date, today, t);
+            let summary = fill(
+                if published {
+                    t.published
+                } else {
+                    t.schedule_changed
+                },
+                &[&day],
+            );
             Some(Notification {
+                texts: t,
                 summary,
                 body: lines.join("\n"),
                 picture: mine.map(|c| Picture::Day(c.after.to_vec())),
@@ -102,26 +109,8 @@ pub fn changes(
         .collect()
 }
 
-fn bold_times(outages: &[Outage]) -> String {
-    if outages.is_empty() {
-        return "<b>power on all day</b>".to_owned();
-    }
-    outages
-        .iter()
-        .map(|o| format!("<b>{o}</b>"))
-        .collect::<Vec<_>>()
-        .join(", ")
-}
-
-fn total(outages: &[Outage]) -> String {
-    match schedule::total_minutes(outages) {
-        0 => String::new(),
-        m => format!(" · {} without power", duration(TimeDelta::minutes(m))),
-    }
-}
-
 /// One of each kind of notification, with made-up times around `now`.
-pub fn samples(group: &str, now: NaiveDateTime) -> Vec<Notification> {
+pub fn samples(group: &str, now: NaiveDateTime, t: &'static Texts) -> Vec<Notification> {
     let at = |minutes| now + TimeDelta::minutes(minutes);
     let outage = Period {
         from: at(15),
@@ -149,8 +138,8 @@ pub fn samples(group: &str, now: NaiveDateTime) -> Vec<Notification> {
         after,
     };
     let mut all = vec![
-        reminder(Reminder::Off(outage), group, now),
-        reminder(Reminder::On(outage), group, at(180)),
+        reminder(Reminder::Off(outage), group, now, t),
+        reminder(Reminder::On(outage), group, at(180), t),
     ];
     all.extend(changes(
         &[
@@ -160,31 +149,58 @@ pub fn samples(group: &str, now: NaiveDateTime) -> Vec<Notification> {
         ChangeScope::MyGroup,
         Some(group),
         today,
+        t,
     ));
     all
 }
 
-fn day_label(date: NaiveDate, today: NaiveDate) -> String {
+fn times(outages: &[Outage], t: &Texts) -> String {
+    if outages.is_empty() {
+        return t.all_day.to_owned();
+    }
+    schedule::describe(outages)
+}
+
+fn bold_times(outages: &[Outage], t: &Texts) -> String {
+    if outages.is_empty() {
+        return format!("<b>{}</b>", t.all_day);
+    }
+    outages
+        .iter()
+        .map(|o| format!("<b>{o}</b>"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn total(outages: &[Outage], t: &Texts) -> String {
+    match schedule::total_minutes(outages) {
+        0 => String::new(),
+        m => format!(
+            " · {}",
+            fill(t.without_power, &[&duration(TimeDelta::minutes(m), t)])
+        ),
+    }
+}
+
+fn day_label(date: NaiveDate, today: NaiveDate, t: &Texts) -> String {
     match (date - today).num_days() {
-        0 => "Today".to_owned(),
-        1 => "Tomorrow".to_owned(),
+        0 => t.on_today.to_owned(),
+        1 => t.on_tomorrow.to_owned(),
         _ => date.format("%d.%m").to_string(),
     }
 }
 
-fn delta(before: &[schedule::Outage], after: &[schedule::Outage]) -> String {
+fn delta(before: &[Outage], after: &[Outage], t: &Texts) -> String {
     let diff = schedule::total_minutes(after) - schedule::total_minutes(before);
-    match diff.signum() {
-        1 => format!(
-            " · {} more without power",
-            duration(TimeDelta::minutes(diff))
-        ),
-        -1 => format!(
-            " · {} less without power",
-            duration(TimeDelta::minutes(-diff))
-        ),
-        _ => String::new(),
-    }
+    let template = match diff.signum() {
+        1 => t.more_without_power,
+        -1 => t.less_without_power,
+        _ => return String::new(),
+    };
+    format!(
+        " · {}",
+        fill(template, &[&duration(TimeDelta::minutes(diff.abs()), t)])
+    )
 }
 
 #[cfg(test)]

@@ -50,3 +50,11 @@ Chosen from mockups at https://claude.ai/artifact/FBRKCpfaYrQKj89iBH9gCZ (rows G
   so it clips everything away. Split ticks are drawn as exact pill slices instead.
 - Font: system sans (Inter not bundled, to stay simple).
 - Tray icon: amber dot = on, amber ring = off, grey = unknown.
+
+## Language
+
+- Setting `language = "en" | "uk"` (default en), switched in Settings; applies to popup, settings,
+  tray tooltip/menu and notifications. CLI output and error messages stay English.
+- Texts live in `src/i18n/{en,uk}.rs` as one `Texts` struct per language; templates use `{}`
+  filled in order by `i18n::fill`. Durations use "год"/"хв" abbreviations, which avoids
+  Ukrainian plural forms.

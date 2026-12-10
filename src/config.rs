@@ -8,10 +8,13 @@ use chrono::TimeDelta;
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Lang;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
     pub group: Option<String>,
+    pub language: Lang,
     pub remind_before_off: bool,
     pub remind_before_on: bool,
     pub remind_minutes: u32,
@@ -32,6 +35,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             group: None,
+            language: Lang::default(),
             remind_before_off: true,
             remind_before_on: true,
             remind_minutes: 15,
