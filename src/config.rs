@@ -1,17 +1,55 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use anyhow::{Context, Result};
+use chrono::TimeDelta;
 use directories::ProjectDirs;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Config {
     pub group: Option<String>,
+    pub remind_before_off: bool,
+    pub remind_before_on: bool,
+    pub remind_minutes: u32,
+    pub notify_changes: ChangeScope,
+    pub refresh_minutes: u32,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ChangeScope {
+    #[default]
+    MyGroup,
+    All,
+    Off,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            group: None,
+            remind_before_off: true,
+            remind_before_on: true,
+            remind_minutes: 15,
+            notify_changes: ChangeScope::default(),
+            refresh_minutes: 5,
+        }
+    }
 }
 
 impl Config {
+    pub fn remind_lead(&self) -> TimeDelta {
+        TimeDelta::minutes(self.remind_minutes.clamp(1, 240).into())
+    }
+
+    pub fn refresh_every(&self) -> Duration {
+        Duration::from_secs(u64::from(self.refresh_minutes.clamp(1, 60)) * 60)
+    }
+
     pub fn load() -> Result<Self> {
         match fs::read_to_string(path()?) {
             Ok(s) => Ok(toml::from_str(&s)?),
@@ -34,3 +72,6 @@ fn path() -> Result<PathBuf> {
         .context("cannot determine home directory")?;
     Ok(dirs.config_dir().join("config.toml"))
 }
+
+#[cfg(test)]
+mod tests;

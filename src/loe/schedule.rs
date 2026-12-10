@@ -67,7 +67,7 @@ static GROUP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^Група (\d\.\
 static INTERVAL: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"з (\d{2}):(\d{2}) до (\d{2}):(\d{2})").unwrap());
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Period {
     pub from: NaiveDateTime,
     pub to: NaiveDateTime,
@@ -94,27 +94,95 @@ impl Schedule {
     }
 }
 
+/// The group's outages over all schedules, with back-to-back ones (also across midnight) merged.
+pub fn outages(schedules: &[Schedule], group: &str) -> Vec<Period> {
+    let mut periods: Vec<_> = schedules.iter().flat_map(|s| s.periods(group)).collect();
+    periods.sort_by_key(|p| p.from);
+    let mut merged: Vec<Period> = Vec::new();
+    for p in periods {
+        match merged.last_mut() {
+            Some(last) if p.from <= last.to => last.to = last.to.max(p.to),
+            _ => merged.push(p),
+        }
+    }
+    merged
+}
+
 /// `None` when there is no schedule for `now`'s date.
 pub fn status(schedules: &[Schedule], group: &str, now: NaiveDateTime) -> Option<Status> {
     if !schedules.iter().any(|s| s.date == now.date()) {
         return None;
     }
-    let mut periods: Vec<_> = schedules.iter().flat_map(|s| s.periods(group)).collect();
-    periods.sort_by_key(|p| p.from);
-
-    if let Some(i) = periods.iter().position(|p| p.from <= now && now < p.to) {
-        let mut until = periods[i].to;
-        for p in &periods[i + 1..] {
-            if p.from > until {
-                break;
-            }
-            until = until.max(p.to);
-        }
-        return Some(Status::Off { until });
+    let periods = outages(schedules, group);
+    if let Some(p) = periods.iter().find(|p| p.from <= now && now < p.to) {
+        return Some(Status::Off { until: p.to });
     }
     Some(Status::On {
         next_outage: periods.into_iter().find(|p| p.from > now),
     })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Reminder {
+    Off(Period),
+    On(Period),
+}
+
+impl Reminder {
+    pub fn at(self) -> NaiveDateTime {
+        match self {
+            Self::Off(p) => p.from,
+            Self::On(p) => p.to,
+        }
+    }
+}
+
+/// Power changes within `lead` from `now`.
+pub fn reminders(
+    schedules: &[Schedule],
+    group: &str,
+    now: NaiveDateTime,
+    lead: TimeDelta,
+) -> Vec<Reminder> {
+    outages(schedules, group)
+        .into_iter()
+        .flat_map(|p| [Reminder::Off(p), Reminder::On(p)])
+        .filter(|r| now < r.at() && r.at() - lead <= now)
+        .collect()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change<'a> {
+    pub date: NaiveDate,
+    pub group: &'a str,
+    /// `None` when the day's schedule was not published before.
+    pub before: Option<&'a [Outage]>,
+    pub after: &'a [Outage],
+}
+
+/// Groups whose outages differ between two fetches; a republish with the same times is no change.
+pub fn changes<'a>(old: &'a [Schedule], new: &'a [Schedule]) -> Vec<Change<'a>> {
+    new.iter()
+        .flat_map(|s| {
+            let before = old.iter().find(|o| o.date == s.date);
+            s.groups.iter().filter_map(move |(group, after)| {
+                let before = before.map(|b| b.groups.get(group).map_or(&[][..], Vec::as_slice));
+                (before != Some(after.as_slice())).then_some(Change {
+                    date: s.date,
+                    group,
+                    before,
+                    after,
+                })
+            })
+        })
+        .collect()
+}
+
+pub fn total_minutes(outages: &[Outage]) -> i64 {
+    outages
+        .iter()
+        .map(|o| i64::from(o.to.0) - i64::from(o.from.0))
+        .sum()
 }
 
 pub fn describe(outages: &[Outage]) -> String {
@@ -176,116 +244,4 @@ pub fn parse(html: &str) -> Result<Option<Schedule>> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const HTML: &str = "<div><p><b>Графік погодинних відключень на 10.12.2026</b></p>\n\
-        <p><b>Інформація станом на 04:25 10.12.2026</b></p>\n\
-        <p>Група 1.1. Електроенергії немає з 10:00 до 13:00.</p>\n\
-        <p>Група 1.2. Електроенергії немає з 02:30 до 04:30, з 22:00 до 24:00.</p>\n\
-        <p>Група 2.1. Електроенергія є.</p>\n</div>";
-
-    #[test]
-    fn parses_schedule() {
-        let s = parse(HTML).unwrap().unwrap();
-        assert_eq!(s.date, NaiveDate::from_ymd_opt(2026, 12, 10).unwrap());
-        assert_eq!(s.updated_at.to_string(), "2026-12-10 04:25:00");
-        assert_eq!(s.groups.len(), 3);
-        assert_eq!(
-            s.groups["1.2"],
-            vec![
-                Outage {
-                    from: Time(150),
-                    to: Time(270)
-                },
-                Outage {
-                    from: Time(1320),
-                    to: Time(1440)
-                },
-            ]
-        );
-        assert_eq!(s.groups["2.1"], []);
-    }
-
-    #[test]
-    fn empty_html_means_unpublished() {
-        assert_eq!(parse("").unwrap(), None);
-    }
-
-    #[test]
-    fn rejects_unknown_group_text() {
-        let html = HTML.replace("Електроенергія є", "Щось нове");
-        assert!(parse(&html).is_err());
-    }
-
-    fn day(date: &str, line: &str) -> Schedule {
-        let html = format!(
-            "<p>Графік погодинних відключень на {date}</p>\
-             <p>Інформація станом на 00:00 {date}</p><p>Група 1.1. {line}</p>"
-        );
-        parse(&html).unwrap().unwrap()
-    }
-
-    fn at(s: &str) -> NaiveDateTime {
-        NaiveDateTime::parse_from_str(s, "%d.%m.%Y %H:%M").unwrap()
-    }
-
-    #[test]
-    fn status_on_with_next_outage_today() {
-        let s = [day(
-            "10.12.2026",
-            "Електроенергії немає з 08:00 до 10:00, з 17:00 до 20:00.",
-        )];
-        assert_eq!(
-            status(&s, "1.1", at("10.12.2026 12:10")),
-            Some(Status::On {
-                next_outage: Some(Period {
-                    from: at("10.12.2026 17:00"),
-                    to: at("10.12.2026 20:00"),
-                })
-            })
-        );
-    }
-
-    #[test]
-    fn status_off_continues_past_midnight() {
-        let s = [
-            day("10.12.2026", "Електроенергії немає з 22:00 до 24:00."),
-            day("11.12.2026", "Електроенергії немає з 00:00 до 02:00."),
-        ];
-        assert_eq!(
-            status(&s, "1.1", at("10.12.2026 23:00")),
-            Some(Status::Off {
-                until: at("11.12.2026 02:00")
-            })
-        );
-    }
-
-    #[test]
-    fn status_next_outage_tomorrow() {
-        let s = [
-            day("10.12.2026", "Електроенергія є."),
-            day("11.12.2026", "Електроенергії немає з 06:00 до 09:00."),
-        ];
-        let Some(Status::On {
-            next_outage: Some(p),
-        }) = status(&s, "1.1", at("10.12.2026 12:00"))
-        else {
-            panic!("expected power on with a next outage");
-        };
-        assert_eq!(p.from, at("11.12.2026 06:00"));
-    }
-
-    #[test]
-    fn status_unknown_without_todays_schedule() {
-        let s = [day("11.12.2026", "Електроенергія є.")];
-        assert_eq!(status(&s, "1.1", at("10.12.2026 12:00")), None);
-    }
-
-    #[test]
-    fn formats_time() {
-        assert_eq!(Time(1440).to_string(), "24:00");
-        assert!((Time(90).hours() - 1.5).abs() < f32::EPSILON);
-        assert_eq!(Time(65).to_string(), "01:05");
-    }
-}
+mod tests;

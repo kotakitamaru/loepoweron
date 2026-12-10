@@ -1,0 +1,77 @@
+mod messages;
+
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+use std::thread;
+
+use zbus::blocking::{Connection, MessageIterator};
+use zbus::zvariant::Value;
+use zbus::{MatchRule, message};
+
+pub use messages::{Notification, changes, reminder, samples};
+
+const SERVICE: &str = "org.freedesktop.Notifications";
+const PATH: &str = "/org/freedesktop/Notifications";
+
+/// Desktop notifications over D-Bus.
+pub struct Notifier {
+    conn: Connection,
+    sent: Arc<Mutex<HashSet<u32>>>,
+}
+
+impl Notifier {
+    pub fn new() -> zbus::Result<Self> {
+        Ok(Self {
+            conn: Connection::session()?,
+            sent: Arc::default(),
+        })
+    }
+
+    pub fn send(&self, n: &Notification) -> zbus::Result<()> {
+        let actions = ["default", "Open"];
+        let hints: HashMap<&str, Value> = HashMap::new();
+        let reply = self.conn.call_method(
+            Some(SERVICE),
+            PATH,
+            Some(SERVICE),
+            "Notify",
+            &(
+                "Power outages",
+                0u32,
+                "",
+                &n.summary,
+                &n.body,
+                &actions[..],
+                hints,
+                -1i32,
+            ),
+        )?;
+        let id: u32 = reply.body().deserialize()?;
+        if let Ok(mut sent) = self.sent.lock() {
+            sent.insert(id);
+        }
+        Ok(())
+    }
+
+    /// Runs `f` on a background thread whenever one of our notifications is clicked.
+    pub fn on_click(&self, f: impl Fn() + Send + 'static) -> zbus::Result<()> {
+        let rule = MatchRule::builder()
+            .msg_type(message::Type::Signal)
+            .interface(SERVICE)?
+            .member("ActionInvoked")?
+            .build();
+        let signals = MessageIterator::for_match_rule(rule, &self.conn, None)?;
+        let sent = Arc::clone(&self.sent);
+        thread::spawn(move || {
+            for signal in signals.flatten() {
+                let Ok((id, _action)) = signal.body().deserialize::<(u32, String)>() else {
+                    continue;
+                };
+                if sent.lock().is_ok_and(|s| s.contains(&id)) {
+                    f();
+                }
+            }
+        });
+        Ok(())
+    }
+}

@@ -2,7 +2,7 @@
 
 1. CLI: fetch + parse schedule, remember group, poll, show history. ✓
 2. Tray icon + small window with schedule, group picker. ✓
-3. Notifications before power off/on. ← next
+3. Notifications + settings. ← next, see `notes/notifications-plan.md`
 
 ## Decisions
 

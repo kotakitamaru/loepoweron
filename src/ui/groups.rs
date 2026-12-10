@@ -37,11 +37,11 @@ pub fn toggle<'a, M: Clone + 'a>(
 
 /// All groups as a grid: one column per queue (1–6), sub-groups stacked.
 pub fn grid<'a, M: Clone + 'a>(
-    groups: impl IntoIterator<Item = &'a String>,
+    groups: impl IntoIterator<Item = &'a str>,
     selected: Option<&str>,
     on_select: impl Fn(String) -> M,
 ) -> Element<'a, M> {
-    let mut columns: BTreeMap<&str, Vec<&String>> = BTreeMap::new();
+    let mut columns: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for g in groups {
         columns
             .entry(g.split('.').next().unwrap_or(g))
@@ -51,7 +51,7 @@ pub fn grid<'a, M: Clone + 'a>(
     let columns = columns.into_values().map(|gs| {
         column(
             gs.into_iter()
-                .map(|g| cell(g, selected == Some(g.as_str()), on_select(g.clone()))),
+                .map(|g| cell(g, selected == Some(g), on_select(g.to_owned()))),
         )
         .spacing(6)
         .width(Length::Fill)
@@ -60,9 +60,10 @@ pub fn grid<'a, M: Clone + 'a>(
     row(columns).spacing(6).into()
 }
 
-fn cell<'a, M: Clone + 'a>(group: &'a str, selected: bool, on_press: M) -> Element<'a, M> {
+/// A button in the grid style; amber when selected.
+pub fn cell<'a, M: Clone + 'a>(label: &'a str, selected: bool, on_press: M) -> Element<'a, M> {
     button(
-        text(group)
+        text(label)
             .size(13)
             .width(Length::Fill)
             .align_x(alignment::Horizontal::Center),

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -11,7 +12,8 @@ use ksni::{Icon, MenuItem, ToolTip};
 use super::{AMBER, FAINT, describe};
 use crate::config::Config;
 use crate::loe::api::Api;
-use crate::loe::schedule::{self, Schedule, Status};
+use crate::loe::schedule::{self, Reminder, Schedule, Status};
+use crate::notify::{self, Notification, Notifier};
 
 const TICK: Duration = Duration::from_secs(60);
 const ICON_SIZE: i32 = 32;
@@ -29,19 +31,39 @@ impl Tray {
         schedule::status(&self.schedules, group, Local::now().naive_local())
     }
 
-    fn toggle_popup(&mut self, click: Option<(i32, i32)>) {
-        if let Some(mut child) = self.popup.take()
-            && matches!(child.try_wait(), Ok(None))
-        {
+    /// Closes the popup; returns whether it was open.
+    fn close_popup(&mut self) -> bool {
+        let Some(mut child) = self.popup.take() else {
+            return false;
+        };
+        let open = matches!(child.try_wait(), Ok(None));
+        if open {
             let _ = child.kill();
             let _ = child.wait();
-            return;
         }
+        open
+    }
+
+    fn toggle_popup(&mut self, click: Option<(i32, i32)>) {
+        if !self.close_popup() {
+            self.spawn_popup(click, false);
+        }
+    }
+
+    fn open_popup(&mut self, settings: bool) {
+        self.close_popup();
+        self.spawn_popup(None, settings);
+    }
+
+    fn spawn_popup(&mut self, click: Option<(i32, i32)>, settings: bool) {
         let spawn = || {
             let mut command = Command::new(std::env::current_exe()?);
             command.arg("popup");
             if let Some((x, y)) = click {
                 command.args(["--x", &x.to_string(), "--y", &y.to_string()]);
+            }
+            if settings {
+                command.arg("--settings");
             }
             command.spawn()
         };
@@ -92,10 +114,17 @@ impl ksni::Tray for Tray {
         vec![
             StandardItem {
                 label: "Open".into(),
-                activate: Box::new(|tray: &mut Self| tray.toggle_popup(None)),
+                activate: Box::new(|tray: &mut Self| tray.open_popup(false)),
                 ..Default::default()
             }
             .into(),
+            StandardItem {
+                label: "Settings…".into(),
+                activate: Box::new(|tray: &mut Self| tray.open_popup(true)),
+                ..Default::default()
+            }
+            .into(),
+            MenuItem::Separator,
             StandardItem {
                 label: "Quit".into(),
                 activate: Box::new(|_| std::process::exit(0)),
@@ -124,7 +153,7 @@ fn circle([r, g, b]: [u8; 3], hollow: bool) -> Icon {
     }
 }
 
-pub fn run(poll_every: Duration) -> Result<()> {
+pub fn run() -> Result<()> {
     let api = Api::new()?;
     let handle = Tray {
         group: Config::load()?.group,
@@ -133,24 +162,70 @@ pub fn run(poll_every: Duration) -> Result<()> {
     }
     .spawn()?;
 
+    let notifier = Notifier::new()
+        .inspect_err(|e| eprintln!("notifications unavailable: {e}"))
+        .ok();
+
+    if let Some(n) = &notifier {
+        let handle = handle.clone();
+        let _ = n
+            .on_click(move || {
+                handle.update(|tray| tray.open_popup(false));
+            })
+            .inspect_err(|e| eprintln!("notification clicks unavailable: {e}"));
+    }
+    let send = |n: Notification| {
+        if let Some(notifier) = &notifier
+            && let Err(e) = notifier.send(&n)
+        {
+            eprintln!("cannot notify: {e}");
+        }
+    };
+
+    let mut schedules: Option<Vec<Schedule>> = None;
+    let mut reminded = HashSet::new();
     let mut last_fetch: Option<Instant> = None;
     loop {
-        let schedules = if last_fetch.is_none_or(|t| t.elapsed() >= poll_every) {
-            last_fetch = Some(Instant::now());
-            api.fetch()
-                .inspect_err(|e| eprintln!("fetch failed: {e:#}"))
-                .ok()
-        } else {
-            None
-        };
-        let group = Config::load()
+        let config = Config::load()
             .inspect_err(|e| eprintln!("cannot load config: {e:#}"))
-            .ok()
-            .and_then(|c| c.group);
+            .unwrap_or_default();
+        let now = Local::now().naive_local();
 
+        if last_fetch.is_none_or(|t| t.elapsed() >= config.refresh_every()) {
+            last_fetch = Some(Instant::now());
+            match api.fetch() {
+                Ok(new) => {
+                    if let Some(old) = &schedules {
+                        let changes = schedule::changes(old, &new);
+                        let group = config.group.as_deref();
+                        for n in notify::changes(&changes, config.notify_changes, group, now.date())
+                        {
+                            send(n);
+                        }
+                    }
+                    schedules = Some(new);
+                }
+                Err(e) => eprintln!("fetch failed: {e:#}"),
+            }
+        }
+
+        if let (Some(s), Some(group)) = (&schedules, &config.group) {
+            for r in schedule::reminders(s, group, now, config.remind_lead()) {
+                let wanted = match r {
+                    Reminder::Off(_) => config.remind_before_off,
+                    Reminder::On(_) => config.remind_before_on,
+                };
+                if wanted && reminded.insert(r) {
+                    send(notify::reminder(r, group, now));
+                }
+            }
+            reminded.retain(|r: &Reminder| r.at() > now);
+        }
+
+        let current = schedules.clone();
         handle.update(|tray| {
-            tray.group = group;
-            if let Some(s) = schedules {
+            tray.group = config.group;
+            if let Some(s) = current {
                 tray.schedules = s;
             }
         });

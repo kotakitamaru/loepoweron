@@ -23,12 +23,15 @@ Use `folder/mod.rs` as the module root. Keep `main.rs` to the CLI only.
 src/
   main.rs       CLI (clap) and command dispatch
   config.rs     saved settings (selected group)
-  loe/          the LOE data source: api.rs (HTTP), schedule.rs (types + parser + tests)
-  ui/           desktop UI: tray.rs (ksni), popup.rs (iced layer-shell), timeline.rs (canvas)
+  loe/          the LOE data source: api.rs (HTTP), schedule.rs (types + parser)
+  ui/           desktop UI: tray.rs (ksni), popup.rs (iced layer-shell),
+                settings.rs, groups.rs, timeline.rs (canvas)
+  notify/       desktop notifications: mod.rs (D-Bus), messages.rs (texts)
 ```
 
-New feature → new folder (e.g. `notify/` for phase 3). Unit tests live next to the code
-in `#[cfg(test)] mod tests`.
+New feature → new folder.
+Unit tests go in a separate file: `foo.rs` declares `#[cfg(test)] mod tests;` and the tests live
+in `foo/tests.rs` (still a child module, so private items are reachable).
 
 ## Notes ("second brain")
 
@@ -36,3 +39,4 @@ Read and update `notes/` when relevant:
 
 - `notes/api.md` — how the LOE site/API works (endpoints, text formats)
 - `notes/roadmap.md` — phases, decisions made, open questions
+- `notes/notifications-plan.md` — phase 3 plan

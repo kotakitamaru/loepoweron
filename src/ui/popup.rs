@@ -12,8 +12,9 @@ use iced_layershell::to_layer_message;
 
 use super::bulb::{self, Bulb};
 use super::groups;
+use super::settings::{self, Form};
 use super::timeline::{self, Timeline};
-use super::{BORDER, CARD, FAINT, MUTED, TEXT, color, describe};
+use super::{BORDER, CARD, FAINT, MUTED, TEXT, color, describe, semibold};
 use crate::config::Config;
 use crate::loe::api::Api;
 use crate::loe::schedule::{self, Schedule, Status};
@@ -32,6 +33,8 @@ struct Popup {
     config: Config,
     state: State,
     picking: bool,
+    /// `Some` while showing settings instead of the schedule.
+    settings: Option<Form>,
 }
 
 #[to_layer_message]
@@ -40,6 +43,7 @@ enum Message {
     Loaded(Result<Vec<Schedule>, String>),
     TogglePicker,
     GroupSelected(String),
+    Settings(settings::Msg),
     CardPressed,
     Close,
 }
@@ -54,6 +58,15 @@ fn update(popup: &mut Popup, message: Message) -> Task<Message> {
             popup.config.group = Some(g);
             if let Err(e) = popup.config.save() {
                 popup.state = State::Failed(format!("Cannot save group: {e:#}"));
+            }
+        }
+        Message::Settings(msg) => {
+            if let Some(form) = &mut popup.settings
+                && settings::update(&mut popup.config, form, msg)
+                && let Err(e) = popup.config.save()
+            {
+                popup.state = State::Failed(format!("Cannot save settings: {e:#}"));
+                popup.settings = None;
             }
         }
         Message::Close => return iced::exit(),
@@ -93,31 +106,14 @@ fn position(card: Element<'_, Message>, click: Option<Point>, area: Size) -> Ele
 
 fn card(popup: &Popup) -> Element<'_, Message> {
     let now = Local::now().naive_local();
-    let content: Element<_> = match &popup.state {
-        State::Loading => text("Loading…").color(color(MUTED)).into(),
-        State::Failed(e) => text(e.as_str()).color(color(MUTED)).into(),
-        State::Loaded(schedules) => {
-            let group = popup.config.group.as_deref();
-            let open = popup.picking || group.is_none();
-            let mut col = column![header(schedules, group, open, now)].spacing(20);
-            if open {
-                let all = schedules.first().into_iter().flat_map(|s| s.groups.keys());
-                col = col.push(groups::grid(all, group, Message::GroupSelected));
-            }
-            if let Some(group) = group {
-                let today = now.date();
-                col = col
-                    .push(day("Today", today, schedules, group, Some(now)))
-                    .push(day(
-                        "Tomorrow",
-                        today + TimeDelta::days(1),
-                        schedules,
-                        group,
-                        None,
-                    ));
-            }
-            col.into()
-        }
+    let content: Element<_> = match (&popup.settings, &popup.state) {
+        (Some(form), _) => column![
+            text("Settings").size(15).font(semibold()),
+            settings::view(&popup.config, form).map(Message::Settings),
+        ]
+        .spacing(16)
+        .into(),
+        (None, state) => schedule_view(popup, state, now),
     };
     container(content)
         .padding(Padding::new(20.0).top(18.0))
@@ -138,6 +134,42 @@ fn card(popup: &Popup) -> Element<'_, Message> {
             ..Default::default()
         })
         .into()
+}
+
+fn schedule_view<'a>(
+    popup: &'a Popup,
+    state: &'a State,
+    now: NaiveDateTime,
+) -> Element<'a, Message> {
+    match state {
+        State::Loading => text("Loading…").color(color(MUTED)).into(),
+        State::Failed(e) => text(e.as_str()).color(color(MUTED)).into(),
+        State::Loaded(schedules) => {
+            let group = popup.config.group.as_deref();
+            let open = popup.picking || group.is_none();
+            let mut col = column![header(schedules, group, open, now)].spacing(20);
+            if open {
+                let all = schedules
+                    .first()
+                    .into_iter()
+                    .flat_map(|s| s.groups.keys().map(String::as_str));
+                col = col.push(groups::grid(all, group, Message::GroupSelected));
+            }
+            if let Some(group) = group {
+                let today = now.date();
+                col = col
+                    .push(day("Today", today, schedules, group, Some(now)))
+                    .push(day(
+                        "Tomorrow",
+                        today + TimeDelta::days(1),
+                        schedules,
+                        group,
+                        None,
+                    ));
+            }
+            col.into()
+        }
+    }
 }
 
 fn header<'a>(
@@ -216,13 +248,6 @@ fn day<'a>(
     .into()
 }
 
-fn semibold() -> Font {
-    Font {
-        weight: Weight::Semibold,
-        ..Font::DEFAULT
-    }
-}
-
 fn subscription(_: &Popup) -> Subscription<Message> {
     event::listen_with(|event, _, _| match event {
         Event::Keyboard(keyboard::Event::KeyPressed {
@@ -233,7 +258,7 @@ fn subscription(_: &Popup) -> Subscription<Message> {
     })
 }
 
-pub fn run(click: Option<Point>) -> Result<()> {
+pub fn run(click: Option<Point>, show_settings: bool) -> Result<()> {
     let config = Config::load()?;
     iced_layershell::application(
         move || {
@@ -242,6 +267,7 @@ pub fn run(click: Option<Point>) -> Result<()> {
                 config: config.clone(),
                 state: State::Loading,
                 picking: false,
+                settings: show_settings.then(|| Form::new(&config)),
             };
             let fetch = Task::perform(
                 async {

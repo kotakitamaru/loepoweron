@@ -1,5 +1,6 @@
 mod config;
 mod loe;
+mod notify;
 mod ui;
 
 use std::thread;
@@ -40,17 +41,16 @@ enum Command {
         minutes: u64,
     },
     /// Run the tray icon
-    Tray {
-        /// Polling interval in minutes
-        #[arg(short, long, default_value_t = 5)]
-        minutes: u64,
-    },
+    Tray,
     /// Open the schedule popup, placed near the given screen point
     Popup {
         #[arg(long, requires = "y")]
         x: Option<f32>,
         #[arg(long, requires = "x")]
         y: Option<f32>,
+        /// Open the settings instead of the schedule
+        #[arg(long)]
+        settings: bool,
     },
     /// Show past schedule updates from the site's archive
     History {
@@ -79,7 +79,11 @@ fn main() -> Result<()> {
             if !schedule::is_valid_group(&group) {
                 bail!("group must look like 1.2");
             }
-            Config { group: Some(group) }.save()?;
+            Config {
+                group: Some(group),
+                ..Config::load()?
+            }
+            .save()?;
         }
         Command::Watch { minutes } => {
             let api = Api::new()?;
@@ -97,8 +101,10 @@ fn main() -> Result<()> {
                 thread::sleep(Duration::from_secs(minutes * 60));
             }
         }
-        Command::Tray { minutes } => tray::run(Duration::from_secs(minutes * 60))?,
-        Command::Popup { x, y } => popup::run(x.zip(y).map(|(x, y)| iced::Point::new(x, y)))?,
+        Command::Tray => tray::run()?,
+        Command::Popup { x, y, settings } => {
+            popup::run(x.zip(y).map(|(x, y)| iced::Point::new(x, y)), settings)?;
+        }
         Command::History { group, count } => {
             let group = group.or(saved_group);
             let archive = Api::new()?.fetch_archive()?;
