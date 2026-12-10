@@ -1,7 +1,7 @@
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result};
 use chrono::TimeDelta;
@@ -60,6 +60,11 @@ impl Config {
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e.into()),
         }
+    }
+
+    /// When the config file was last written; `None` if it doesn't exist.
+    pub fn modified() -> Option<SystemTime> {
+        fs::metadata(path().ok()?).and_then(|m| m.modified()).ok()
     }
 
     pub fn save(&self) -> Result<()> {

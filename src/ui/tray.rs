@@ -1,10 +1,12 @@
 use std::collections::HashSet;
+use std::fs::{self, File, TryLockError};
 use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::Result;
+use anyhow::{Context, Result};
 use chrono::Local;
+use directories::ProjectDirs;
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
 use ksni::{Icon, MenuItem, ToolTip};
@@ -16,7 +18,7 @@ use crate::loe::api::Api;
 use crate::loe::schedule::{self, Reminder, Schedule, Status};
 use crate::notify::{self, Notification, Notifier};
 
-const TICK: Duration = Duration::from_secs(60);
+const TICK: Duration = Duration::from_secs(1);
 const ICON_SIZE: i32 = 32;
 const RING_WIDTH: i32 = 5;
 
@@ -157,11 +159,29 @@ fn circle([r, g, b]: [u8; 3], hollow: bool) -> Icon {
     }
 }
 
+/// Holds a lock for as long as the tray runs; `None` when another tray already holds it.
+fn single_instance() -> Result<Option<File>> {
+    let dirs = ProjectDirs::from("", "", env!("CARGO_PKG_NAME"))
+        .context("cannot determine home directory")?;
+    let dir = dirs.runtime_dir().unwrap_or(dirs.cache_dir());
+    fs::create_dir_all(dir)?;
+    let file = File::create(dir.join("tray.lock"))?;
+    match file.try_lock() {
+        Ok(()) => Ok(Some(file)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(e)) => Err(e.into()),
+    }
+}
+
+/// Runs the tray; if it is already running, opens the popup instead.
 pub fn run() -> Result<()> {
+    let Some(_lock) = single_instance()? else {
+        return super::popup::run(None, false);
+    };
     let api = Api::new()?;
     let config = Config::load()?;
     let handle = Tray {
-        group: config.group,
+        group: config.group.clone(),
         lang: config.language,
         schedules: Vec::new(),
         popup: None,
@@ -191,11 +211,25 @@ pub fn run() -> Result<()> {
     let mut schedules: Option<Vec<Schedule>> = None;
     let mut reminded = HashSet::new();
     let mut last_fetch: Option<Instant> = None;
+    let mut config_changed_at = Config::modified();
+    let mut config = config;
+    let mut minute = None;
     loop {
-        let config = Config::load()
-            .inspect_err(|e| eprintln!("cannot load config: {e:#}"))
-            .unwrap_or_default();
+        let mut dirty = false;
+        let modified = Config::modified();
+        if modified != config_changed_at {
+            config_changed_at = modified;
+            config = Config::load()
+                .inspect_err(|e| eprintln!("cannot load config: {e:#}"))
+                .unwrap_or_default();
+            dirty = true;
+        }
         let now = Local::now().naive_local();
+        let this_minute = now.format("%F %H:%M").to_string();
+        if minute.as_ref() != Some(&this_minute) {
+            minute = Some(this_minute);
+            dirty = true;
+        }
 
         if last_fetch.is_none_or(|t| t.elapsed() >= config.refresh_every()) {
             last_fetch = Some(Instant::now());
@@ -212,32 +246,35 @@ pub fn run() -> Result<()> {
                         }
                     }
                     schedules = Some(new);
+                    dirty = true;
                 }
                 Err(e) => eprintln!("fetch failed: {e:#}"),
             }
         }
 
-        if let (Some(s), Some(group)) = (&schedules, &config.group) {
-            for r in schedule::reminders(s, group, now, config.remind_lead()) {
-                let wanted = match r {
-                    Reminder::Off(_) => config.remind_before_off,
-                    Reminder::On(_) => config.remind_before_on,
-                };
-                if wanted && reminded.insert(r) {
-                    send(notify::reminder(r, group, now, config.language.texts()));
+        if dirty {
+            if let (Some(s), Some(group)) = (&schedules, &config.group) {
+                for r in schedule::reminders(s, group, now, config.remind_lead()) {
+                    let wanted = match r {
+                        Reminder::Off(_) => config.remind_before_off,
+                        Reminder::On(_) => config.remind_before_on,
+                    };
+                    if wanted && reminded.insert(r) {
+                        send(notify::reminder(r, group, now, config.language.texts()));
+                    }
                 }
+                reminded.retain(|r: &Reminder| r.at() > now);
             }
-            reminded.retain(|r: &Reminder| r.at() > now);
-        }
 
-        let current = schedules.clone();
-        handle.update(|tray| {
-            tray.group = config.group;
-            tray.lang = config.language;
-            if let Some(s) = current {
-                tray.schedules = s;
-            }
-        });
+            let (group, lang, current) = (config.group.clone(), config.language, schedules.clone());
+            handle.update(|tray| {
+                tray.group = group;
+                tray.lang = lang;
+                if let Some(s) = current {
+                    tray.schedules = s;
+                }
+            });
+        }
         thread::sleep(TICK);
     }
 }

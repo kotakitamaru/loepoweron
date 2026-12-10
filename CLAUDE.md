@@ -20,6 +20,8 @@ Group code into folders by feature (one module per concern), not one flat `src/`
 Use `folder/mod.rs` as the module root. Keep `main.rs` to the CLI only.
 
 ```
+install.sh      user install: binary, icon, app-menu entry (--autostart)
+assets/         app icon
 src/
   main.rs       CLI (clap) and command dispatch
   config.rs     saved settings (group, language, reminders, …)

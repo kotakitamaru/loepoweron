@@ -31,6 +31,7 @@ impl Notifier {
     pub fn send(&self, n: &Notification) -> zbus::Result<()> {
         let actions = ["default", n.texts.menu_open];
         let mut hints: HashMap<&str, Value> = HashMap::new();
+        hints.insert("desktop-entry", Value::from(env!("CARGO_PKG_NAME")));
         if let Some(image) = n.picture.as_ref().and_then(picture::render) {
             let size = i32::try_from(image.size).unwrap_or_default();
             hints.insert(
@@ -46,7 +47,7 @@ impl Notifier {
             &(
                 n.texts.app,
                 0u32,
-                "",
+                env!("CARGO_PKG_NAME"),
                 &n.summary,
                 &n.body,
                 &actions[..],

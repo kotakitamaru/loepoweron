@@ -58,3 +58,22 @@ Chosen from mockups at https://claude.ai/artifact/FBRKCpfaYrQKj89iBH9gCZ (rows G
 - Texts live in `src/i18n/{en,uk}.rs` as one `Texts` struct per language; templates use `{}`
   filled in order by `i18n::fill`. Durations use "год"/"хв" abbreviations, which avoids
   Ukrainian plural forms.
+
+## Install
+
+- `./install.sh` → `cargo install --path . --locked` (release, stripped, ~25 MB because of
+  wgpu), icon in `~/.local/share/icons/hicolor/scalable/apps/`, app-menu entry in
+  `~/.local/share/applications/loepoweron.desktop` (Exec uses the absolute binary path, since
+  launchers may not have `~/.cargo/bin` on PATH). `--autostart` also copies it to
+  `~/.config/autostart` (KDE). Hyprland doesn't read XDG autostart: use
+  `exec-once = ~/.cargo/bin/loepoweron tray`.
+- Only one tray runs (lock file in the runtime dir); starting it again opens the popup.
+- The tray checks every second whether config.toml changed, so group/language changes from the
+  popup show up in the tooltip right away.
+
+## Windows (not planned)
+
+Data, parsing, config and notification texts are portable. Linux-only parts: tray (ksni, D-Bus),
+popup (iced_layershell, Wayland), notifications (zbus). A port would swap those three for a
+Windows tray (e.g. tray-icon crate), a normal borderless iced window near the tray, and toast
+notifications, behind `#[cfg(target_os)]`.
