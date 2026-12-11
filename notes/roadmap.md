@@ -91,3 +91,15 @@ notifications, behind `#[cfg(target_os)]`.
   saturation/brightness square + hue bar, drawn with linear gradients). The colour applies live
   while dragging and is saved on mouse release; "Default" clears it.
 - Text on accent-coloured buttons switches dark/light by luminance (`ui::on_accent`).
+
+## Popup placement
+
+- Tray icon click: ksni `activate(x, y)` gives the position; the card is centred on it.
+- The tray remembers that position and saves it to `~/.cache/loepoweron/icon-position`, so
+  popups opened from the menu (Open, Settings…), from notifications, or by launching the app
+  again use it, also after a restart.
+- Before the icon has ever been clicked, menu-opened popups go to the top-right corner.
+- Right-click gives no position: the panel draws the dbusmenu itself and only sends
+  `AboutToShow`; `ContextMenu(x, y)` is sent only to apps drawing their own menu (ksni doesn't).
+  Waiting for a pointer event in the overlay was tried; KDE usually only reports it after the
+  mouse moves, so it was dropped.

@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::fs::{self, File, TryLockError};
+use std::path::PathBuf;
 use std::process::{Child, Command};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -28,6 +29,8 @@ struct Tray {
     accent: [u8; 3],
     schedules: Vec<Schedule>,
     popup: Option<Child>,
+    /// Where the icon was last clicked; used to place popups opened from the menu.
+    icon_at: Option<(i32, i32)>,
 }
 
 impl Tray {
@@ -57,7 +60,7 @@ impl Tray {
 
     fn open_popup(&mut self, settings: bool) {
         self.close_popup();
-        self.spawn_popup(None, settings);
+        self.spawn_popup(self.icon_at, settings);
     }
 
     fn spawn_popup(&mut self, click: Option<(i32, i32)>, settings: bool) {
@@ -112,8 +115,11 @@ impl ksni::Tray for Tray {
     }
 
     fn activate(&mut self, x: i32, y: i32) {
-        let click = (x, y) != (0, 0);
-        self.toggle_popup(click.then_some((x, y)));
+        if (x, y) != (0, 0) && self.icon_at != Some((x, y)) {
+            self.icon_at = Some((x, y));
+            save_icon_position((x, y));
+        }
+        self.toggle_popup(self.icon_at);
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {
@@ -183,10 +189,37 @@ fn due_reminders(
     due
 }
 
+fn dirs() -> Result<ProjectDirs> {
+    ProjectDirs::from("", "", env!("CARGO_PKG_NAME")).context("cannot determine home directory")
+}
+
+fn icon_position_file() -> Result<PathBuf> {
+    Ok(dirs()?.cache_dir().join("icon-position"))
+}
+
+/// The last known icon position, kept across restarts; written as "x y".
+fn load_icon_position() -> Option<(i32, i32)> {
+    let text = fs::read_to_string(icon_position_file().ok()?).ok()?;
+    let (x, y) = text.trim().split_once(' ')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
+fn save_icon_position((x, y): (i32, i32)) {
+    let save = || -> Result<()> {
+        let file = icon_position_file()?;
+        if let Some(dir) = file.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        Ok(fs::write(file, format!("{x} {y}"))?)
+    };
+    if let Err(e) = save() {
+        eprintln!("cannot save icon position: {e:#}");
+    }
+}
+
 /// Holds a lock for as long as the tray runs; `None` when another tray already holds it.
 fn single_instance() -> Result<Option<File>> {
-    let dirs = ProjectDirs::from("", "", env!("CARGO_PKG_NAME"))
-        .context("cannot determine home directory")?;
+    let dirs = dirs()?;
     let dir = dirs.runtime_dir().unwrap_or(dirs.cache_dir());
     fs::create_dir_all(dir)?;
     let file = File::create(dir.join("tray.lock"))?;
@@ -200,7 +233,9 @@ fn single_instance() -> Result<Option<File>> {
 /// Runs the tray; if it is already running, opens the popup instead.
 pub fn run() -> Result<()> {
     let Some(_lock) = single_instance()? else {
-        return super::popup::run(None, false);
+        #[allow(clippy::cast_precision_loss)]
+        let at = load_icon_position().map(|(x, y)| iced::Point::new(x as f32, y as f32));
+        return super::popup::run(at, false);
     };
     let api = Api::new()?;
     let config = Config::load()?;
@@ -210,6 +245,7 @@ pub fn run() -> Result<()> {
         accent: accent(&config),
         schedules: Vec::new(),
         popup: None,
+        icon_at: load_icon_position(),
     }
     .spawn()?;
 
