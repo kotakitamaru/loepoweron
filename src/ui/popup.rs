@@ -206,20 +206,18 @@ fn header<'a>(
         ],
     ]
     .spacing(10)
+    .width(Length::Fill)
     .align_y(alignment::Vertical::Center);
 
     row![
         left,
-        container(
-            column![
-                text(t.group).size(13).font(semibold()),
-                groups::toggle(group, picking, Message::TogglePicker),
-            ]
-            .align_x(alignment::Horizontal::Right)
-        )
-        .width(Length::Fill)
-        .align_right(Length::Fill)
+        column![
+            text(t.group).size(13).font(semibold()),
+            groups::toggle(group, picking, Message::TogglePicker),
+        ]
+        .align_x(alignment::Horizontal::Right),
     ]
+    .spacing(10)
     .align_y(alignment::Vertical::Center)
     .into()
 }
