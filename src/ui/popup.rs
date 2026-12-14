@@ -1,7 +1,7 @@
 use anyhow::Result;
 use chrono::{Local, NaiveDate, NaiveDateTime, TimeDelta};
 use iced::font::Weight;
-use iced::widget::{canvas, column, container, mouse_area, responsive, row, text};
+use iced::widget::{button, canvas, column, container, mouse_area, responsive, row, text};
 use iced::{
     Border, Color, Element, Event, Font, Length, Padding, Point, Shadow, Size, Subscription, Task,
     Vector, alignment, event, keyboard,
@@ -15,10 +15,11 @@ use super::groups;
 use super::settings::{self, Form};
 use super::timeline::{self, Timeline};
 use super::{BORDER, CARD, FAINT, MUTED, TEXT, color, describe, semibold};
-use crate::config::Config;
+use crate::config::{Config, GroupNotice};
 use crate::i18n::{Texts, fill};
 use crate::loe::api::Api;
 use crate::loe::schedule::{self, Schedule, Status};
+use crate::notify;
 
 const CARD_WIDTH: f32 = 340.0;
 const EDGE_MARGIN: f32 = 8.0;
@@ -45,6 +46,7 @@ enum Message {
     TogglePicker,
     GroupSelected(String),
     Settings(settings::Msg),
+    DismissNotice,
     CardPressed,
     Close,
 }
@@ -57,25 +59,33 @@ fn update(popup: &mut Popup, message: Message) -> Task<Message> {
         Message::GroupSelected(g) => {
             popup.picking = false;
             popup.config.group = Some(g);
-            if let Err(e) = popup.config.save() {
-                let t = popup.config.language.texts();
-                popup.state = State::Failed(fill(t.cannot_save, &[&format!("{e:#}")]));
-            }
+            save(popup);
+        }
+        Message::DismissNotice => {
+            popup.config.group_notice = None;
+            save(popup);
         }
         Message::Settings(msg) => {
-            if let Some(form) = &mut popup.settings
-                && settings::update(&mut popup.config, form, msg)
-                && let Err(e) = popup.config.save()
-            {
-                let t = popup.config.language.texts();
-                popup.state = State::Failed(fill(t.cannot_save, &[&format!("{e:#}")]));
-                popup.settings = None;
+            if let Some(form) = &mut popup.settings {
+                let (changed, task) = settings::update(&mut popup.config, form, msg);
+                if changed {
+                    save(popup);
+                }
+                return task.map(Message::Settings);
             }
         }
         Message::Close => return iced::exit(),
         _ => {}
     }
     Task::none()
+}
+
+fn save(popup: &mut Popup) {
+    if let Err(e) = popup.config.save() {
+        let t = popup.config.language.texts();
+        popup.state = State::Failed(fill(t.cannot_save, &[&format!("{e:#}")]));
+        popup.settings = None;
+    }
 }
 
 fn view(popup: &Popup) -> Element<'_, Message> {
@@ -154,13 +164,34 @@ fn schedule_view<'a>(
         State::Loaded(schedules) => {
             let group = popup.config.group.as_deref();
             let open = popup.picking || group.is_none();
-            let mut col = column![header(t, schedules, group, open, now, accent)].spacing(20);
+            let mut col = column![].spacing(20);
+            if let Some(notice) = &popup.config.group_notice {
+                col = col.push(banner(t, notice, group, accent));
+            }
+            col = col.push(header(t, schedules, group, open, now, accent));
             if open {
                 let all = schedules
                     .first()
                     .into_iter()
                     .flat_map(|s| s.groups.keys().map(String::as_str));
-                col = col.push(groups::grid(all, group, Message::GroupSelected, accent));
+                let address = popup.config.address.as_ref();
+                let home = address.and_then(|a| a.group.as_deref());
+                let mut picker = column![groups::grid(
+                    all,
+                    group,
+                    home,
+                    Message::GroupSelected,
+                    accent,
+                )]
+                .spacing(8);
+                if let Some(a) = address {
+                    let hint = match &a.group {
+                        Some(g) => fill(t.outlined_group, &[g, &a.label()]),
+                        None => format!("{} · {}", a.label(), t.out_of_schedule),
+                    };
+                    picker = picker.push(text(hint).size(12).color(color(FAINT)));
+                }
+                col = col.push(picker);
             }
             if let Some(group) = group {
                 let today = now.date();
@@ -179,6 +210,50 @@ fn schedule_view<'a>(
             col.into()
         }
     }
+}
+
+/// The group change the daily address check found, until closed.
+fn banner<'a>(
+    t: &Texts,
+    notice: &GroupNotice,
+    showing: Option<&str>,
+    accent: [u8; 3],
+) -> Element<'a, Message> {
+    let (title, detail) = notify::notice_text(notice, &notice.address, showing, t);
+    let close = button(text("×").size(16).color(color(MUTED)))
+        .padding([0, 4])
+        .on_press(Message::DismissNotice)
+        .style(|_, _| button::Style::default());
+    container(
+        row![
+            column![
+                text(title).size(13).font(semibold()),
+                text(detail).size(12).color(color(MUTED)),
+            ]
+            .spacing(2)
+            .width(Length::Fill),
+            close,
+        ]
+        .spacing(8)
+        .align_y(alignment::Vertical::Center),
+    )
+    .padding([8, 10])
+    .style(move |_| container::Style {
+        background: Some(
+            Color {
+                a: 0.12,
+                ..color(accent)
+            }
+            .into(),
+        ),
+        border: Border {
+            color: color(accent),
+            width: 1.0,
+            radius: 8.0.into(),
+        },
+        ..container::Style::default()
+    })
+    .into()
 }
 
 fn header<'a>(

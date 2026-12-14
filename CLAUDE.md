@@ -28,9 +28,11 @@ src/
   main.rs       CLI (clap) and command dispatch
   config.rs     saved settings (group, language, reminders, …)
   i18n/         UI language: mod.rs (Lang, Texts, fill), en.rs, uk.rs
-  loe/          the LOE data source: api.rs (HTTP), schedule.rs (types + parser)
+  loe/          the LOE data source: api.rs (HTTP), schedule.rs (types + parser),
+                address.rs (address → group lookup)
   ui/           desktop UI: tray.rs (ksni), popup.rs (iced layer-shell),
-                settings.rs, groups.rs, timeline.rs (canvas)
+                settings.rs, address.rs (address search), groups.rs, timeline.rs (canvas),
+                picker.rs (colour picker)
   notify/       desktop notifications: mod.rs (D-Bus), messages.rs (texts), picture.rs (image)
 ```
 

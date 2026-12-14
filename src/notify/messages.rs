@@ -1,7 +1,7 @@
 use chrono::{NaiveDate, NaiveDateTime, TimeDelta};
 
 use super::picture::Picture;
-use crate::config::ChangeScope;
+use crate::config::{ChangeScope, GroupNotice};
 use crate::i18n::{Texts, fill};
 use crate::loe::schedule::{self, Change, Outage, Period, Reminder};
 use crate::ui::{clock, duration, range};
@@ -43,6 +43,53 @@ pub fn reminder(r: Reminder, group: &str, now: NaiveDateTime, t: &'static Texts)
         body: format!("{body}\n{}", fill(t.group_n, &[group])),
         picture: Some(picture),
     }
+}
+
+/// The daily address check found the building in another group, or in none.
+pub fn group_changed(
+    notice: &GroupNotice,
+    showing: Option<&str>,
+    t: &'static Texts,
+) -> Notification {
+    let address = format!("<b>{}</b>", notice.address);
+    let (summary, body) = notice_text(notice, &address, showing, t);
+    Notification {
+        texts: t,
+        summary,
+        body,
+        picture: None,
+    }
+}
+
+/// Title and text for a group change, as notified and shown in the popup; `address` is the
+/// address as it should appear in the text.
+pub fn notice_text(
+    notice: &GroupNotice,
+    address: &str,
+    showing: Option<&str>,
+    t: &Texts,
+) -> (String, String) {
+    let (summary, mut text) = match (notice.from.as_deref(), notice.to.as_deref()) {
+        (Some(from), Some(to)) => (
+            fill(t.group_changed, &[from, to]),
+            fill(t.group_changed_for, &[address, from, to]),
+        ),
+        (Some(from), None) => (
+            t.no_group_now.to_owned(),
+            fill(t.left_schedule, &[address, from]),
+        ),
+        (None, to) => {
+            let to = to.unwrap_or("—");
+            (
+                fill(t.in_group_now, &[to]),
+                fill(t.back_in_schedule, &[address]),
+            )
+        }
+    };
+    if let Some(group) = showing.filter(|g| Some(*g) != notice.to.as_deref()) {
+        text = format!("{text}\n{}", fill(t.still_showing, &[group]));
+    }
+    (summary, text)
 }
 
 /// One notification per changed day.

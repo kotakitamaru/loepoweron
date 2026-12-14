@@ -9,7 +9,7 @@ use zbus::blocking::{Connection, MessageIterator};
 use zbus::zvariant::Value;
 use zbus::{MatchRule, message};
 
-pub use messages::{Notification, changes, reminder, samples};
+pub use messages::{Notification, changes, group_changed, notice_text, reminder, samples};
 
 const SERVICE: &str = "org.freedesktop.Notifications";
 const PATH: &str = "/org/freedesktop/Notifications";

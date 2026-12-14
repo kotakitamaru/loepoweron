@@ -6,7 +6,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
-use chrono::{Local, NaiveDateTime};
+use chrono::{Local, NaiveDate, NaiveDateTime};
 use directories::ProjectDirs;
 use ksni::blocking::TrayMethods;
 use ksni::menu::StandardItem;
@@ -20,6 +20,7 @@ use crate::loe::schedule::{self, Reminder, Schedule, Status};
 use crate::notify::{self, Notification, Notifier};
 
 const TICK: Duration = Duration::from_secs(1);
+const ADDRESS_RETRY: Duration = Duration::from_hours(1);
 const ICON_SIZE: i32 = 32;
 const RING_WIDTH: i32 = 5;
 
@@ -166,6 +167,35 @@ fn circle([r, g, b]: [u8; 3], hollow: bool) -> Icon {
     }
 }
 
+/// Looks up the address's group once a day, retrying hourly on failure, and saves what was
+/// found; returns a notification if the group moved.
+fn check_address(
+    api: &Api,
+    config: &mut Config,
+    today: NaiveDate,
+    tried: &mut Option<Instant>,
+) -> Option<Notification> {
+    let a = config.address.as_ref().filter(|a| a.checked < today)?;
+    if tried.is_some_and(|t| t.elapsed() < ADDRESS_RETRY) {
+        return None;
+    }
+    *tried = Some(Instant::now());
+    let buildings = api
+        .buildings(a.city_id, a.street_id)
+        .inspect_err(|e| eprintln!("address check failed: {e:#}"))
+        .ok()?;
+    let groups = buildings
+        .into_iter()
+        .find(|b| b.name == a.building)
+        .map_or_else(Vec::new, |b| b.groups);
+    let notice = config.recheck_address(&groups, today);
+    if let Err(e) = config.save() {
+        eprintln!("cannot save config: {e:#}");
+    }
+    let t = config.language.texts();
+    notice.map(|n| notify::group_changed(&n, config.group.as_deref(), t))
+}
+
 /// Reminders that are due now and weren't sent yet; forgets those already past.
 fn due_reminders(
     config: &Config,
@@ -275,6 +305,7 @@ pub fn run() -> Result<()> {
     let mut config_changed_at = Config::modified();
     let mut config = config;
     let mut minute = None;
+    let mut address_tried: Option<Instant> = None;
     loop {
         let mut dirty = false;
         let modified = Config::modified();
@@ -311,6 +342,11 @@ pub fn run() -> Result<()> {
                 }
                 Err(e) => eprintln!("fetch failed: {e:#}"),
             }
+        }
+
+        // The saved config is picked up on the next tick like any other change.
+        if let Some(n) = check_address(&api, &mut config, now.date(), &mut address_tried) {
+            send(n, accent(&config));
         }
 
         if dirty {

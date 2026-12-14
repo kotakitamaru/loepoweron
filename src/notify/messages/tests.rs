@@ -141,3 +141,37 @@ fn ukrainian_text() {
         "<b>17:00 – 20:30</b> · 3 год 30 хв без світла\nГрупа 1.2"
     );
 }
+
+fn notice(from: Option<&str>, to: Option<&str>) -> GroupNotice {
+    GroupNotice {
+        address: "Шевченка Т., 406, Львів".to_owned(),
+        from: from.map(str::to_owned),
+        to: to.map(str::to_owned),
+    }
+}
+
+#[test]
+fn group_change_text() {
+    let moved = notice(Some("1.1"), Some("2.1"));
+    let followed = group_changed(&moved, Some("2.1"), en());
+    assert_eq!(followed.summary, "Your group changed: 1.1 → 2.1");
+    assert_eq!(
+        followed.body,
+        "LOE moved <b>Шевченка Т., 406, Львів</b> from group 1.1 to 2.1"
+    );
+    let manual = group_changed(&moved, Some("3.2"), en());
+    assert!(manual.body.ends_with("\nStill showing group 3.2"));
+}
+
+#[test]
+fn leaving_and_rejoining_the_schedule() {
+    let (summary, text) = notice_text(&notice(Some("1.1"), None), "home", Some("1.1"), en());
+    assert_eq!(summary, "Your address has no outage group now");
+    assert_eq!(
+        text,
+        "home isn't in LOE's hourly schedule now (was group 1.1)\nStill showing group 1.1"
+    );
+    let (summary, text) = notice_text(&notice(None, Some("4.2")), "home", Some("4.2"), en());
+    assert_eq!(summary, "Your address is in group 4.2 now");
+    assert_eq!(text, "LOE put home back in the hourly schedule");
+}

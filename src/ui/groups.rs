@@ -36,9 +36,11 @@ pub fn toggle<'a, M: Clone + 'a>(
 }
 
 /// All groups as a grid: one column per queue (1–6), sub-groups stacked.
+/// `home`, the address's group, gets an accent outline.
 pub fn grid<'a, M: Clone + 'a>(
     groups: impl IntoIterator<Item = &'a str>,
     selected: Option<&str>,
+    home: Option<&str>,
     on_select: impl Fn(String) -> M,
     accent: [u8; 3],
 ) -> Element<'a, M> {
@@ -50,10 +52,15 @@ pub fn grid<'a, M: Clone + 'a>(
             .push(g);
     }
     let columns = columns.into_values().map(|gs| {
-        column(
-            gs.into_iter()
-                .map(|g| cell(g, selected == Some(g), on_select(g.to_owned()), accent)),
-        )
+        column(gs.into_iter().map(|g| {
+            marked_cell(
+                g,
+                selected == Some(g),
+                home == Some(g),
+                on_select(g.to_owned()),
+                accent,
+            )
+        }))
         .spacing(6)
         .width(Length::Fill)
         .into()
@@ -61,10 +68,20 @@ pub fn grid<'a, M: Clone + 'a>(
     row(columns).spacing(6).into()
 }
 
-/// A button in the grid style; amber when selected.
+/// A button in the grid style; filled with the accent when selected.
 pub fn cell<'a, M: Clone + 'a>(
     label: &'a str,
     selected: bool,
+    on_press: M,
+    accent: [u8; 3],
+) -> Element<'a, M> {
+    marked_cell(label, selected, false, on_press, accent)
+}
+
+fn marked_cell<'a, M: Clone + 'a>(
+    label: &'a str,
+    selected: bool,
+    marked: bool,
     on_press: M,
     accent: [u8; 3],
 ) -> Element<'a, M> {
@@ -88,8 +105,9 @@ pub fn cell<'a, M: Clone + 'a>(
             background: Some(color(bg).into()),
             text_color: color(fg),
             border: Border {
+                color: color(accent),
+                width: if marked { 1.5 } else { 0.0 },
                 radius: 6.0.into(),
-                ..Border::default()
             },
             ..button::Style::default()
         }

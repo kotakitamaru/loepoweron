@@ -26,7 +26,21 @@ Item fields: `rawHtml` (schedule text), `imageUrl` (PNG at `https://api.loe.lviv
 - End time can be `24:00`.
 - Schedule is republished several times a day; "станом на" changes each time.
 
-## Other (power-api.loe.lviv.ua/api), unused so far
+## Address → group (power-api.loe.lviv.ua/api)
 
-`pw_otgs`, `pw_cities?otg.id=`, `pw_streets?city.id=`, `pw_accounts?city.id=&street.id=`
-(address → group lookup), `pw_accidents`, `check-light?number=`.
+API Platform; send `Accept: application/json` with `pagination=false` to get a plain array
+(default is JSON-LD `hydra:member`, 30 per page). The site's /shedule-off search does:
+
+1. `GET pw_cities?pagination=false` — all ~2000 cities/villages (~30 KB): `id`, `name`,
+   `otg.name` (community; tells apart villages with the same name). Filtered locally.
+2. `GET pw_streets?pagination=false&city.id=693` — the city's streets (Lviv: 1659, ~50 KB).
+3. `GET pw_accounts?pagination=false&city.id=693&street.id=12783` — one entry per electricity
+   account, i.e. per flat (Shevchenka T.: 10 882 accounts, 400 buildings, ~220 KB gzipped).
+   Group by `buildingName`; `chergGpv` is the hourly-schedule group, e.g. `"1.1"`, or
+   `"Не входить"`, `"Інший ОСР"`, null. ~1 in 8 buildings has several groups (flats differ).
+   `buildingName=` filters by exact building.
+
+Rate-limited (Cloudflare): ~3 quick requests in a row → `429`. Fine for a user clicking
+through the search and for one check a day.
+
+Other endpoints: `pw_otgs`, `pw_accidents`, `check-light?number=`, `pw_accounts?acc=&name=`.

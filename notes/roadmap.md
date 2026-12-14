@@ -103,3 +103,23 @@ notifications, behind `#[cfg(target_os)]`.
   `AboutToShow`; `ContextMenu(x, y)` is sent only to apps drawing their own menu (ksni doesn't).
   Waiting for a pointer event in the overlay was tried; KDE usually only reports it after the
   mouse moves, so it was dropped.
+
+## Group by address
+
+- Settings → Group → "Find my group by address": city, street, building, each a text field
+  with up to 6 suggestions (prefix matches first; Enter takes the first). A building with
+  several groups asks which is yours. Data: see `notes/api.md` (address → group).
+- Saved as `[address]` in config.toml (ids, names, group, `checked` date).
+- Followed vs picked by hand: no flag. The group follows the address while `group ==
+  address.group`; picking another group by hand overrides it but keeps the address. The
+  address's group is outlined in both group grids; clicking it follows the address again.
+- The tray re-checks once a day (retries hourly on failure). If LOE moved the building to
+  another group: the group follows (unless picked by hand), a notification is sent (always,
+  regardless of the schedule-change setting), and `group_notice` shows a banner in the popup
+  until closed. If the user still has the old group in the building, it is kept.
+- Out of the schedule: a building can have no group ("Не входить", "Інший ОСР", or gone from
+  the list); the user's own address once had none for a while, meaning no hourly outages.
+  `address.group` is then `None`: notified once ("Your address has no outage group now"),
+  banner, Settings says "Not in the hourly schedule now". The shown group stays as it was
+  (LOE data may glitch). When the building gets a group again, that is a normal change and the
+  group follows it. Such buildings can also be picked in the search.

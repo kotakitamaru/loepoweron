@@ -1,9 +1,13 @@
 use chrono::Local;
+use iced::Task;
 use iced::widget::{button, canvas, column, container, row, space, text, text_input, toggler};
 use iced::{Background, Border, Color, Element, Length, alignment};
 
+use super::address::{self, Search};
 use super::picker::{self, Hsv, Picker};
-use super::{BORDER, CARD, FAINT, MUTED, SLATE, TEXT, accent, color, groups, semibold};
+use super::{
+    CARD, FAINT, MUTED, SLATE, TEXT, accent, color, field_style, groups, semibold, small_button,
+};
 use crate::config::{ChangeScope, Config};
 use crate::i18n::{Lang, Texts, fill};
 use crate::notify::{self, Notifier};
@@ -21,6 +25,7 @@ pub struct Form {
     test_result: Option<String>,
     /// `Some` while the colour picker is open; kept so the hue survives grey colours.
     picking: Option<Hsv>,
+    search: Option<Search>,
 }
 
 impl Form {
@@ -30,6 +35,7 @@ impl Form {
             refresh: config.refresh_minutes.to_string(),
             test_result: None,
             picking: None,
+            search: None,
         }
     }
 }
@@ -48,10 +54,19 @@ pub enum Msg {
     Color(Hsv),
     ColorPicked,
     DefaultColor,
+    Address(address::Msg),
 }
 
-/// Applies the change to `config`; returns whether it should be saved.
-pub fn update(config: &mut Config, form: &mut Form, msg: Msg) -> bool {
+/// Applies the change to `config`; returns whether it should be saved, and work to run.
+pub fn update(config: &mut Config, form: &mut Form, msg: Msg) -> (bool, Task<Msg>) {
+    if let Msg::Address(msg) = msg {
+        let (save, task) = address::update(config, &mut form.search, msg);
+        return (save, task.map(Msg::Address));
+    }
+    (apply(config, form, msg), Task::none())
+}
+
+fn apply(config: &mut Config, form: &mut Form, msg: Msg) -> bool {
     match msg {
         Msg::Group(g) => config.group = Some(g),
         Msg::RemindOff(on) => config.remind_before_off = on,
@@ -82,6 +97,7 @@ pub fn update(config: &mut Config, form: &mut Form, msg: Msg) -> bool {
             return false;
         }
         Msg::ColorPicked => {}
+        Msg::Address(_) => return false,
         Msg::DefaultColor => {
             config.accent = None;
             form.picking = form.picking.map(|_| Hsv::from_rgb(accent(config)));
@@ -144,7 +160,18 @@ pub fn view<'a>(config: &'a Config, form: &'a Form) -> Element<'a, Msg> {
         section(t.accent_color, color_setting(config, form, t, accent)),
         section(
             t.group,
-            groups::grid(GROUPS, config.group.as_deref(), Msg::Group, accent)
+            column![
+                address::view(config, form.search.as_ref(), t, accent).map(Msg::Address),
+                groups::grid(
+                    GROUPS,
+                    config.group.as_deref(),
+                    config.address.as_ref().and_then(|a| a.group.as_deref()),
+                    Msg::Group,
+                    accent,
+                ),
+            ]
+            .spacing(10)
+            .into()
         ),
         section(
             t.notifications,
@@ -225,22 +252,10 @@ fn color_setting<'a>(
     .on_press(Msg::TogglePicker)
     .style(|_, _| button::Style::default());
 
-    let reset = button(text(t.default_color).size(12))
-        .padding([4, 10])
-        .on_press_maybe(config.accent.is_some().then_some(Msg::DefaultColor))
-        .style(|_, status| button::Style {
-            background: Some(color([0x26, 0x2a, 0x32]).into()),
-            text_color: color(match status {
-                button::Status::Disabled => FAINT,
-                button::Status::Hovered => TEXT,
-                _ => MUTED,
-            }),
-            border: Border {
-                radius: 6.0.into(),
-                ..Border::default()
-            },
-            ..button::Style::default()
-        });
+    let reset = small_button(
+        t.default_color,
+        config.accent.is_some().then_some(Msg::DefaultColor),
+    );
 
     let current = row![
         swatch,
@@ -317,29 +332,7 @@ fn minutes_field<'a>(
         .width(52)
         .padding([4, 8])
         .align_x(alignment::Horizontal::Center)
-        .style(move |_, status| {
-            let focused = matches!(status, text_input::Status::Focused { .. });
-            let border = match (valid, focused) {
-                (false, _) => [0xe0, 0x6c, 0x5a],
-                (true, true) => accent,
-                (true, false) => BORDER,
-            };
-            text_input::Style {
-                background: Background::Color(color([0x26, 0x2a, 0x32])),
-                border: Border {
-                    color: color(border),
-                    width: 1.0,
-                    radius: 6.0.into(),
-                },
-                icon: color(MUTED),
-                placeholder: color(FAINT),
-                value: color(if enabled { TEXT } else { FAINT }),
-                selection: Color {
-                    a: 0.4,
-                    ..color(accent)
-                },
-            }
-        });
+        .style(field_style(accent, valid, enabled));
     let hint = if valid {
         String::new()
     } else {
