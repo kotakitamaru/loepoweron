@@ -16,6 +16,17 @@ const ARCHIVE_ITEM: &str = "Arhiv";
 /// Address lookup; rate-limited, answers 429 to a few quick requests in a row.
 const ADDRESS_API: &str = "https://power-api.loe.lviv.ua/api";
 
+/// The address API answers a plain array or, for some endpoints, a JSON-LD collection.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum List<T> {
+    Plain(Vec<T>),
+    Collection {
+        #[serde(rename = "hydra:member")]
+        members: Vec<T>,
+    },
+}
+
 #[derive(Deserialize)]
 struct Menus {
     #[serde(rename = "hydra:member")]
@@ -111,7 +122,9 @@ impl Api {
         if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
             anyhow::bail!("too many requests, try again in a minute");
         }
-        Ok(response.error_for_status()?.json()?)
+        Ok(match response.error_for_status()?.json()? {
+            List::Plain(items) | List::Collection { members: items } => items,
+        })
     }
 
     fn fetch_one(&self, url: &str) -> Result<Option<Schedule>> {
@@ -128,3 +141,6 @@ fn by_name(mut places: Vec<Place>) -> Vec<Place> {
     places.sort_by(|a, b| a.name.cmp(&b.name));
     places
 }
+
+#[cfg(test)]
+mod tests;

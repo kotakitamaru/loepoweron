@@ -29,7 +29,8 @@ Item fields: `rawHtml` (schedule text), `imageUrl` (PNG at `https://api.loe.lviv
 ## Address → group (power-api.loe.lviv.ua/api)
 
 API Platform; send `Accept: application/json` with `pagination=false` to get a plain array
-(default is JSON-LD `hydra:member`, 30 per page). The site's /shedule-off search does:
+(default is JSON-LD `hydra:member`, 30 per page). Since Dec 2026 `pw_streets` ignores `Accept`
+and always answers JSON-LD, so the app reads both shapes. The site's /shedule-off search does:
 
 1. `GET pw_cities?pagination=false` — all ~2000 cities/villages (~30 KB): `id`, `name`,
    `otg.name` (community; tells apart villages with the same name). Filtered locally.
